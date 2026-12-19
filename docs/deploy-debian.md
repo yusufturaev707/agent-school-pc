@@ -168,7 +168,7 @@ Skript quyidagilarni bajaradi:
 4. binary'ni `/usr/local/bin/school-server` ga o'rnatish;
 5. `systemctl restart`.
 
-Har ishga tushishda bajarilmagan DB migratsiyalari avtomatik qo'llanadi (`ExecStartPre=... migrate`).
+Har ishga tushishda bajarilmagan DB migratsiyalari avtomatik qo'llanadi (`ExecStartPre=... migrate`, `serve` ham o'zi tekshiradi).
 
 Boshlang'ich ma'lumotlar: 14 ta viloyat va respublika darajasidagi `admin` foydalanuvchi.
 `-schools-csv` berilmasa, har viloyatga 2 ta tuman va har tumanga 3 tadan namunaviy maktab yaratiladi:

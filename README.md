@@ -145,7 +145,7 @@ cd /opt/agent-school-pc && ./deploy/update.sh      # build + o'rnatish + restart
 `school-server` buyruqlari:
 
 ```bash
-school-server serve   -config /etc/school-server/config.yaml   # server (systemd ishlatadi)
+school-server serve   -config /etc/school-server/config.yaml   # server (systemd ishlatadi; yangi migratsiyalarni o'zi qo'llaydi)
 school-server migrate -config ...                              # migratsiyalar
 school-server seed    -config ... -admin-password '...'        # viloyatlar + admin foydalanuvchi
 school-server keygen  -out command.key                         # buyruqlarni imzolash kaliti

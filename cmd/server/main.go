@@ -121,6 +121,13 @@ func serve(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Bajarilmagan migratsiyalar ishga tushishda avtomatik qo'llanadi — kod yangilanib, baza
+	// eski qolsa ("column ... does not exist") server ishlamay qolmasin. Bajarilganlari qayta
+	// ishlamaydi; advisory lock tufayli bir nechta nusxa bir vaqtda ishga tushsa ham xavfsiz.
+	if err := store.Migrate(ctx, cfg.DatabaseURL); err != nil {
+		return fmt.Errorf("migratsiya: %w", err)
+	}
+
 	pool, err := store.Open(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		return err
