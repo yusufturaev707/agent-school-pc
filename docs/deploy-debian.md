@@ -242,6 +242,15 @@ sudo ufw enable
 
 PostgreSQL, Redis, 1883, 8000 va 18083 portlari faqat 127.0.0.1 da tinglaydi, ularni ochish shart emas.
 
+Tekshirish: tashqariga faqat 22, 80, 443 va 8883 ochiq bo'lishi kerak.
+
+```bash
+sudo ss -tlnp | grep -v '127.0.0.1\|\[::1\]'
+```
+
+Ro'yxatda 8083 yoki 8084 (EMQX WebSocket) chiqsa, `/etc/emqx/emqx.conf` eskirgan: uni
+`/opt/school-backend/emqx/emqx.conf` dan qayta nusxalab, `sudo systemctl restart emqx` qiling.
+
 ---
 
 ## Kodni yangilash
