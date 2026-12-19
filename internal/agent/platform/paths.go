@@ -17,6 +17,9 @@ type Paths struct {
 	StateDir   string // lokal bufer, holat fayllari
 	StagingDir string // collector yuklab olgan update fayllari (Guardian tekshiradi)
 	RunDir     string // unix socket'lar (Linux/macOS)
+
+	// Dev — SCHOOLAGENT_HOME berilgan: dasturchi o'z kompyuterida admin huquqisiz sinayapti.
+	Dev bool
 }
 
 // BufferFile — bbolt lokal bufer fayli.
@@ -48,6 +51,7 @@ func Get() Paths {
 			StateDir:   filepath.Join(home, "data"),
 			StagingDir: filepath.Join(home, "staging"),
 			RunDir:     filepath.Join(home, "run"),
+			Dev:        true,
 		}
 	}
 	return defaultPaths()

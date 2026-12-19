@@ -59,7 +59,8 @@ type client struct {
 }
 
 func Run(ctx context.Context, paths platform.Paths, opts Options) error {
-	if !platform.IsAdmin() {
+	// Lokal sinov rejimida (SCHOOLAGENT_HOME) hamma fayl dasturchining o'z papkasida — admin shart emas.
+	if !paths.Dev && !platform.IsAdmin() {
 		return errors.New("enroll administrator (root) huquqi bilan ishga tushirilishi kerak")
 	}
 	serverURL := strings.TrimRight(opts.ServerURL, "/")
