@@ -1,0 +1,232 @@
+/* =====================================================================
+   Dizayn tokenlari. Grafik ranglari tasdiqlangan palitradan:
+   - seriya rangi (bitta seriya — ko'k)
+   - holat ranglari (good / warning / serious / critical) — FAQAT holat uchun,
+     har doim ikonka + matn bilan birga
+   Qorong'i rejim — avtomatik "teskari" emas, alohida tanlangan qiymatlar.
+   ===================================================================== */
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --surface-2: #f3f3f3;
+  --text: #191919;
+  --text-2: #666666;
+  --border: rgba(11, 11, 11, 0.1);
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --accent: #2370cd;
+
+  --series-1: #257de0;
+  --series-1-hover: #1b64be;
+
+  --status-good: #0aac23;
+  --status-warning: #fbb315;
+  --status-serious: #f18a59;
+  --status-critical: #dc3c3d;
+  --state-off: #b4b4b4;
+  --on-status: #ffffff;
+
+  --radius: 8px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--page);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --surface-2: #232323;
+    --text: #efefef;
+    --text-2: #9c9c9c;
+    --border: rgba(255, 255, 255, 0.1);
+    --grid: #303030;
+    --axis: #474747;
+    --accent: #519ced;
+    --series-1: #338ced;
+    --series-1-hover: #6aabf1;
+    --state-off: #474747;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1 { font-size: 20px; margin: 0; font-weight: 600; }
+h2 { font-size: 15px; margin: 0; font-weight: 600; }
+h3 { font-size: 14px; margin: 0 0 12px; }
+a, .link-text { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.muted { color: var(--text-2); }
+.small { font-size: 12px; }
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.error { color: var(--status-critical); }
+.notice { grid-column: 1 / -1; color: var(--text-2); }
+.center { text-align: center; margin-top: 20vh; }
+.empty { padding: 24px 0; text-align: center; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------------- Karkas ---------------- */
+.topbar {
+  display: flex; align-items: center; gap: 24px;
+  padding: 0 24px; height: 52px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 10;
+}
+.brand { font-weight: 700; }
+.topbar nav { display: flex; gap: 4px; }
+.topbar nav a { color: var(--text-2); padding: 6px 12px; border-radius: 6px; }
+.topbar nav a.active { color: var(--text); background: var(--surface-2); text-decoration: none; }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--state-off); }
+.live-dot.on { background: var(--status-good); }
+.content { padding: 20px 24px 48px; max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.head-badges { display: flex; align-items: center; gap: 16px; }
+.crumbs { font-size: 16px; }
+.crumb-sep { color: var(--text-2); margin: 0 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 16px; }
+
+/* ---------------- Filtrlar (bitta qatorda, grafiklar ustida) ---------------- */
+.filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+.filter { display: flex; flex-direction: column; gap: 2px; }
+select, input[type="search"], input:not([type]), input[type="password"], textarea {
+  font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; min-height: 32px;
+}
+
+/* ---------------- Tugmalar ---------------- */
+.btn, .btn-ghost {
+  font: inherit; cursor: pointer; border-radius: 6px; padding: 6px 12px; min-height: 32px;
+}
+.btn { background: var(--accent); color: #fff; border: 0; }
+.btn-ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
+.btn-ghost:hover { background: var(--surface-2); }
+button:disabled { opacity: 0.5; cursor: default; }
+
+/* ---------------- Karta ---------------- */
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 16px; min-width: 0;
+}
+.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.card-head p { margin: 2px 0 0; }
+.card-actions { display: flex; gap: 8px; align-items: center; }
+/* Qayta yuklanayotganda eski grafik xiralashadi — joyidan siljimaydi */
+.is-loading { opacity: 0.55; transition: opacity 0.2s; }
+
+/* ---------------- Stat tile ---------------- */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+.tile-label { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12px; }
+.tile-value { font-size: 24px; font-weight: 600; margin-top: 4px; }
+.tile-note { font-size: 12px; margin-top: 2px; }
+
+/* ---------------- Holat belgilari va legenda ---------------- */
+.icon { flex: none; vertical-align: -2px; }
+.badge { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 16px; padding: 0; margin: 0 0 12px; font-size: 12px; color: var(--text-2); }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ---------------- Jadval ---------------- */
+.table-wrap { overflow-x: auto; }
+.table-wrap.tall { max-height: 520px; overflow-y: auto; }
+.table { width: 100%; border-collapse: collapse; }
+.table th, .table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+.table th { font-weight: 500; color: var(--text-2); font-size: 12px; position: sticky; top: 0; background: var(--surface); }
+.table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.table tr.clickable { cursor: pointer; }
+.table tr.clickable:hover td, .table tbody tr:hover td { background: var(--surface-2); }
+.row-removed td { color: var(--text-2); text-decoration: line-through; }
+.sort { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.sort.active { color: var(--text); font-weight: 600; }
+.split-col { width: 220px; min-width: 160px; }
+.pager { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 12px; }
+.pager > span:first-child { margin-right: auto; }
+
+/* ---------------- Tooltip ---------------- */
+.tooltip {
+  position: fixed; z-index: 100; pointer-events: none;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); font-size: 12px; max-width: 320px;
+}
+.tip-row { display: flex; align-items: center; gap: 8px; }
+.tip-row strong { font-size: 13px; }
+.tip-key { width: 12px; height: 2px; border-radius: 1px; flex: none; } /* chiziqcha, quti emas */
+
+/* ---------------- BarList: gorizontal ustunlar ---------------- */
+.barlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.barlist-row { display: grid; grid-template-columns: minmax(120px, 38%) 1fr; gap: 12px; align-items: center; min-height: 24px; outline-offset: 0; }
+.barlist-row.clickable { cursor: pointer; }
+.barlist-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.barlist-track { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* 12px qalinlik, asosda to'g'ri burchak, uchida 4px yumaloq */
+.barlist-bar { height: 12px; min-width: 2px; background: var(--series-1); border-radius: 0 4px 4px 0; flex: none; max-width: calc(100% - 100px); }
+.barlist-row:hover .barlist-bar, .barlist-row:focus .barlist-bar { background: var(--series-1-hover); }
+.barlist-value { font-size: 12px; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ---------------- ColumnChart (SVG) ---------------- */
+.chart { width: 100%; }
+.chart svg { display: block; overflow: visible; }
+.grid { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+.axis-base { stroke: var(--axis); stroke-width: 1; shape-rendering: crispEdges; }
+.axis-text { fill: var(--text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.value-text { fill: var(--text); font-size: 11px; font-weight: 600; }
+.col-bar { fill: var(--series-1); }
+.col:hover .col-bar, .col:focus .col-bar { fill: var(--series-1-hover); }
+.col { outline: none; }
+
+/* ---------------- SplitBar: ingichka bo'lingan chiziq ---------------- */
+.split { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
+.split-empty { background: var(--surface-2); }
+.split-part { min-width: 2px; }
+.split-part:hover, .split-part:focus { filter: brightness(1.12); outline: none; }
+
+/* ---------------- Timeline ---------------- */
+.timeline { --day-col: 56px; }
+.tl-axis, .tl-row { display: grid; grid-template-columns: var(--day-col) 1fr; align-items: center; }
+.tl-hours { position: relative; height: 18px; }
+.tl-hours span { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--text-2); }
+.tl-hours span:first-child { transform: none; }
+.tl-hours span:last-child { transform: translateX(-100%); }
+.tl-row { height: 24px; }
+.tl-day { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tl-track { position: relative; height: 16px; background: var(--surface-2); border-radius: 4px; }
+/* Bo'laklar orasida 2px "sirt" oralig'i */
+.tl-seg { position: absolute; top: 0; bottom: 0; border-radius: 3px; box-shadow: inset -2px 0 0 var(--surface); min-width: 1px; }
+.tl-seg:hover, .tl-seg:focus { filter: brightness(1.1); outline: none; }
+
+/* ---------------- Tablar, formalar ---------------- */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; font: inherit; color: var(--text-2); cursor: pointer; }
+.tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+.check { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.code { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
+.rollout-form { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; width: fit-content; }
+.segmented button { background: var(--surface); border: 0; border-right: 1px solid var(--border); padding: 6px 14px; font: inherit; color: var(--text); cursor: pointer; }
+.segmented button:last-child { border-right: 0; }
+.segmented button.active { background: var(--accent); color: #fff; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+.chip input { display: none; }
+.chip.active { border-color: var(--accent); color: var(--accent); }
+
+/* ---------------- Login ---------------- */
+.login { min-height: 100vh; display: grid; place-items: center; }
+.login-card { width: 340px; display: flex; flex-direction: column; gap: 4px; }
+.login-card h1 { margin-bottom: 2px; }
+.login-card .btn { margin-top: 8px; }
+
+/* Ranglarni ko'rsatmaydigan rejim (Windows High Contrast) — belgilar chegarasi bilan */
+@media (forced-colors: active) {
+  .tl-seg, .split-part, .barlist-bar { forced-color-adjust: none; border: 1px solid CanvasText; }
+}

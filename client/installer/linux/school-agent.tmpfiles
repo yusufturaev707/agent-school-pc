@@ -1,0 +1,2 @@
+# /run tmpfs — har yuklanishda tozalanadi. Socket papkasini collector foydalanuvchisiga beramiz.
+d /run/school-agent 0755 school-agent school-agent -

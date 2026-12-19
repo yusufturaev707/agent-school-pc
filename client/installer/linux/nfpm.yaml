@@ -1,0 +1,57 @@
+# nfpm (https://nfpm.goreleaser.com) — bitta konfiguratsiyadan .deb va .rpm
+#
+#   VERSION=1.2.0 GOARCH=amd64 nfpm pkg --config installer/linux/nfpm.yaml --packager deb --target dist/
+#   VERSION=1.2.0 GOARCH=amd64 nfpm pkg --config installer/linux/nfpm.yaml --packager rpm --target dist/
+#
+# O'rnatish (ommaviy):
+#   sudo SCHOOL_AGENT_SERVER=https://api.example.uz SCHOOL_AGENT_ENROLL_TOKEN=XXX SCHOOL_AGENT_SCHOOL_ID=1205 \
+#        apt install ./school-agent_1.2.0_amd64.deb
+# SCHOOL_ID berilmasa — terminalda Viloyat -> Tuman -> Maktab tanlovi chiqadi.
+
+name: school-agent
+arch: ${GOARCH}
+platform: linux
+version: ${VERSION}
+section: admin
+priority: optional
+maintainer: School Device Agent <admin@example.uz>
+description: Maktab kompyuterlari uchun markazlashgan nazorat agenti (inventar, on/off, dasturlardan foydalanish).
+license: Proprietary
+
+contents:
+  - src: dist/linux-${GOARCH}/guardian
+    dst: /opt/school-agent/guardian
+    file_info: { mode: 0755, owner: root, group: root }
+  - src: dist/linux-${GOARCH}/agent
+    dst: /opt/school-agent/versions/${VERSION}/agent
+    file_info: { mode: 0755, owner: root, group: root }
+
+  - src: installer/linux/school-agent-guardian.service
+    dst: /lib/systemd/system/school-agent-guardian.service
+  - src: installer/linux/school-agent.service
+    dst: /lib/systemd/system/school-agent.service
+  - src: installer/linux/school-agent.tmpfiles
+    dst: /usr/lib/tmpfiles.d/school-agent.conf
+  - src: installer/linux/school-agent-helper.desktop
+    dst: /etc/xdg/autostart/school-agent-helper.desktop
+
+  - dst: /etc/school-agent
+    type: dir
+    file_info: { mode: 0770, owner: root, group: root }
+  - dst: /var/lib/school-agent
+    type: dir
+  - dst: /var/log/school-agent
+    type: dir
+
+scripts:
+  preinstall: installer/linux/preinstall.sh
+  postinstall: installer/linux/postinstall.sh
+  preremove: installer/linux/preremove.sh
+
+# Paketni GPG bilan imzolash (spec 10.7). CI kalitni NFPM_*_PASSPHRASE orqali beradi.
+deb:
+  signature:
+    key_file: ${GPG_KEY_FILE}
+rpm:
+  signature:
+    key_file: ${GPG_KEY_FILE}

@@ -1,0 +1,18 @@
+[Unit]
+Description=School Device Agent - Guardian (watchdog, update)
+After=local-fs.target
+Before=school-agent.service
+
+[Service]
+Type=simple
+ExecStart=/opt/school-agent/guardian service
+User=root
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+# Guardian tarmoqqa chiqmaydi — systemd darajasida ham taqiqlaymiz
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

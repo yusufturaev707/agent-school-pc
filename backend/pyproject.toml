@@ -1,0 +1,46 @@
+# Backend bog'liqliklari uv bilan boshqariladi (https://docs.astral.sh/uv/).
+#
+#   uv sync                     — .venv yaratadi va hammasini o'rnatadi (dev bilan)
+#   uv sync --frozen --no-dev   — serverda: aynan uv.lock dagi versiyalar, testlarsiz
+#   uv run pytest -q            — .venv ichida buyruq bajarish
+#   uv add paket==1.2.3         — yangi paket qo'shish (uv.lock o'zi yangilanadi)
+#
+# Versiyalar ataylab aniq (==) qotirilgan: yangilash — ongli qaror, tasodif emas.
+# uv.lock esa ichki (tranzitiv) paketlarni ham hash bilan qotiradi.
+
+[project]
+name = "school-agent-backend"
+version = "1.0.0"
+description = "Maktab kompyuterlari nazorat tizimi: REST API va MQTT ingestion worker"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.115.6",
+    "uvicorn[standard]==0.34.0",
+    "asyncpg==0.30.0",
+    "redis==5.2.1",
+    "aiomqtt==2.3.0",
+    "pydantic==2.10.4",
+    "pydantic-settings==2.7.1",
+    "pyjwt==2.10.1",
+    "bcrypt==4.2.1",
+    "cryptography==44.0.0",
+    "tzdata==2024.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==8.3.4",
+    "httpx==0.28.1",
+    "ruff==0.17.7",
+]
+
+[tool.uv]
+# Bu kutubxona emas: kod joyida (app/) ishga tushiriladi, paket sifatida o'rnatilmaydi.
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

@@ -1,0 +1,28 @@
+#!/bin/sh
+# .pkg grafik o'rnatuvchisida terminal yo'q, shuning uchun enrollment parametrlari
+# oldindan fayl sifatida beriladi (MDM yoki texnik xodim joylashtiradi):
+#
+#   /Library/Application Support/SchoolAgent/enroll.env
+#     SCHOOL_AGENT_SERVER=https://api.example.uz
+#     SCHOOL_AGENT_ENROLL_TOKEN=XXXX
+#     SCHOOL_AGENT_SCHOOL_ID=1205
+#
+# Fayl bo'lmasa — terminalda qo'lda: sudo /Library/SchoolAgent/current/agent enroll ...
+set -e
+
+AGENT_DIR=$(ls -d /Library/SchoolAgent/versions/*/ | sort -V | tail -n 1)
+VERSION=$(basename "$AGENT_DIR")
+ln -sfn "$AGENT_DIR" /Library/SchoolAgent/current
+
+SUPPORT="/Library/Application Support/SchoolAgent"
+if [ ! -f "$SUPPORT/config.yaml" ] && [ -f "$SUPPORT/enroll.env" ]; then
+    . "$SUPPORT/enroll.env"
+    "$AGENT_DIR/agent" enroll --server "$SCHOOL_AGENT_SERVER" --token "$SCHOOL_AGENT_ENROLL_TOKEN" \
+        --school-id "$SCHOOL_AGENT_SCHOOL_ID"
+    rm -f "$SUPPORT/enroll.env"   # token diskda qolmasin
+fi
+
+if [ -f "$SUPPORT/config.yaml" ]; then
+    /Library/SchoolAgent/guardian install --version "$VERSION"
+fi
+exit 0

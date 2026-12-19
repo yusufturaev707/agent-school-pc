@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- LaunchAgent: har bir tizimga kirgan foydalanuvchi sessiyasida Helper. O'ldirilsa — launchd qayta ishga tushiradi. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>uz.schoolagent.helper</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Library/SchoolAgent/current/agent</string>
+        <string>--helper</string>
+    </array>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+</dict>
+</plist>

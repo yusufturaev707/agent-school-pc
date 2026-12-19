@@ -1,0 +1,186 @@
+// Backend javoblarining turlari (backend/app/routers/* bilan mos).
+
+export type Level = "republic" | "region" | "district" | "school";
+export type DeviceStatus = "online" | "offline" | "no_connection";
+export type Condition = "working" | "broken";
+
+export interface User {
+  id: number;
+  username: string;
+  full_name: string;
+  role: Level;
+  region_id: number | null;
+  district_id: number | null;
+  school_id: number | null;
+}
+
+export interface PathItem {
+  level: Level;
+  id: number | null;
+  name: string;
+}
+
+export interface NodeInfo {
+  level: Level;
+  id: number | null;
+  name: string;
+  path: PathItem[];
+}
+
+export interface Metrics {
+  total: number;
+  online: number;
+  offline: number;
+  no_connection: number;
+  broken: number;
+  active: number;
+  inactive: number;
+  uptime_seconds: number;
+  device_days: number;
+  avg_uptime_seconds_per_day: number;
+  alerts: number;
+  percent: Record<"online" | "offline" | "no_connection" | "broken" | "active", number>;
+}
+
+export interface Summary {
+  level: Level;
+  id: number | null;
+  totals: Metrics;
+  child_level?: Level;
+  children: (Metrics & { id: number; name: string })[];
+}
+
+export interface TopApp {
+  app_name: string;
+  seconds: number;
+  devices: number;
+}
+
+export interface Alert {
+  id: number;
+  device_id?: string;
+  hostname?: string;
+  school_name?: string;
+  category: "hardware" | "tamper" | "update";
+  kind: string;
+  details: Record<string, unknown>;
+  occurred_at: string;
+  resolved_at: string | null;
+}
+
+export interface AlertsReport {
+  by_kind: { category: string; kind: string; n: number }[];
+  latest: Alert[];
+}
+
+export interface AgentVersions {
+  versions: { version: string; devices: number }[];
+  update_results: { to_version: string; result: string; n: number }[];
+  rollbacks: { device_id: string; hostname: string; from_version: string; to_version: string; reason: string; occurred_at: string }[];
+}
+
+export interface DeviceRow {
+  id: string;
+  hostname: string;
+  os: "windows" | "linux" | "macos";
+  os_version: string;
+  agent_version: string | null;
+  condition: Condition;
+  status: DeviceStatus;
+  last_seen_at: string | null;
+  school_name: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface Device extends Omit<DeviceRow, "school_name"> {
+  school_id: number;
+  district_id: number;
+  region_id: number;
+  status_changed_at: string | null;
+  enrolled_at: string;
+  uninstalled_at: string | null;
+}
+
+export type SegmentState = "on" | "on_no_connection" | "off";
+
+export interface Segment {
+  start: string;
+  end: string;
+  state: SegmentState;
+  seconds: number;
+}
+
+export interface Timeline {
+  segments: Segment[];
+  totals: Record<SegmentState, number>;
+  power_events: { time: string; kind: string }[];
+}
+
+export interface UptimeBucket {
+  bucket: string;
+  seconds: number;
+}
+
+export interface AppUsage {
+  app_name: string;
+  seconds: number;
+}
+
+export interface Software {
+  name: string;
+  version: string;
+  publisher: string | null;
+  installed_on: string | null;
+}
+
+export interface SoftwareChange {
+  change: "installed" | "removed" | "updated";
+  name: string;
+  version: string;
+  detected_at: string;
+}
+
+export interface Component {
+  kind: string;
+  serial: string;
+  model: string;
+  vendor: string;
+  slot: string;
+  capacity_bytes: number | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  removed_at: string | null;
+}
+
+export interface Release {
+  id: number;
+  version: string;
+  platform: string;
+  channel: string;
+  url: string;
+  sha256: string;
+  size_bytes: number;
+  rollout_percent: number;
+  region_ids: number[];
+  district_ids: number[];
+  is_paused: boolean;
+  created_at: string;
+  installed_devices: number;
+}
+
+/** WebSocket orqali keladigan jonli holat o'zgarishi. */
+export interface StatusEvent {
+  device_id: string;
+  status: DeviceStatus;
+  reason: string;
+  ts: string;
+  region_id: number;
+  district_id: number;
+  school_id: number;
+}

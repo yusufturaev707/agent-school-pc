@@ -1,0 +1,171 @@
+# Agent relizi: build -> imzolash -> paketlar -> update manifesti (spec 10.7: imzolash CI'da avtomatik).
+#
+# Kerakli GitHub Secrets:
+#   RELEASE_SIGNING_KEY      Ed25519 seed (base64) — update fayllarini imzolash (signtool keygen)
+#   RELEASE_PUBLIC_KEY       unga mos public key (base64) — binary ichiga yoziladi
+#   WIN_CERT_PFX_BASE64      Authenticode EV/OV sertifikat (.pfx, base64)
+#   WIN_CERT_PASSWORD
+#   GPG_PRIVATE_KEY          .deb/.rpm imzolash
+#   NFPM_PASSPHRASE
+#   MACOS_CERTS_P12_BASE64, MACOS_CERTS_PASSWORD, DEV_ID_APP, DEV_ID_INSTALLER,
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD
+#   ENROLL_TOKEN, API_URL    Windows installer ichiga yoziladigan qiymatlar
+#   ADMIN_API_TOKEN          backend'ga relizni ro'yxatdan o'tkazish uchun
+
+name: agent-release
+
+on:
+  push:
+    tags: ["agent-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    defaults: { run: { working-directory: client } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: client/go.mod }
+      - id: v
+        run: echo "version=${GITHUB_REF_NAME#agent-v}" >> "$GITHUB_OUTPUT"
+      - run: make test
+      - run: make build VERSION=${{ steps.v.outputs.version }} RELEASE_PUBKEY=${{ secrets.RELEASE_PUBLIC_KEY }}
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: client/dist }
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    defaults: { run: { working-directory: client, shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: client/go.mod }
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: client/dist }
+      - name: Authenticode imzo (EXE)
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String("${{ secrets.WIN_CERT_PFX_BASE64 }}"))
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1).FullName
+          foreach ($f in "dist\windows-amd64\agent.exe", "dist\windows-amd64\guardian.exe") {
+            & $signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 `
+              /f "$env:RUNNER_TEMP\cert.pfx" /p "${{ secrets.WIN_CERT_PASSWORD }}" $f
+          }
+      # MUHIM: Ed25519 update imzosi Authenticode'dan KEYIN — aks holda SHA-256 mos kelmaydi
+      - name: Update manifesti (Ed25519)
+        env: { RELEASE_SIGNING_KEY: "${{ secrets.RELEASE_SIGNING_KEY }}" }
+        run: |
+          $v = "${{ needs.build.outputs.version }}"
+          go run ./cmd/signtool sign --version $v --platform windows-amd64 --file dist\windows-amd64\agent.exe `
+            --url "https://downloads.example.uz/agent/$v/windows-amd64/agent.exe" > dist\manifest-windows-amd64.json
+      - name: Inno Setup installer
+        run: |
+          choco install innosetup -y --no-progress
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1).FullName
+          & "C:\Program Files (x86)\Inno Setup 6\iscc.exe" `
+            /DAppVersion=${{ needs.build.outputs.version }} /DApiUrl=${{ secrets.API_URL }} `
+            /DEnrollToken=${{ secrets.ENROLL_TOKEN }} /DSIGN `
+            "/Ssigntool=`"$signtool`" sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f `"$env:RUNNER_TEMP\cert.pfx`" /p ${{ secrets.WIN_CERT_PASSWORD }} `$f" `
+            installer\windows\schoolagent.iss
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: "client/dist/installer\nclient/dist/windows-amd64\nclient/dist/manifest-*.json" }
+
+  linux:
+    needs: build
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: client } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: client/go.mod }
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: client/dist }
+      - run: chmod +x dist/linux-*/*
+      - name: deb/rpm (GPG imzo bilan)
+        env:
+          NFPM_PASSPHRASE: ${{ secrets.NFPM_PASSPHRASE }}
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          echo "${{ secrets.GPG_PRIVATE_KEY }}" > "$RUNNER_TEMP/gpg.key"
+          export GPG_KEY_FILE="$RUNNER_TEMP/gpg.key"
+          make packages-linux VERSION=${{ needs.build.outputs.version }}
+      - name: Update manifestlari (Ed25519)
+        env: { RELEASE_SIGNING_KEY: "${{ secrets.RELEASE_SIGNING_KEY }}" }
+        run: |
+          v=${{ needs.build.outputs.version }}
+          for arch in amd64 arm64; do
+            go run ./cmd/signtool sign --version $v --platform linux-$arch --file dist/linux-$arch/agent \
+              --url "https://downloads.example.uz/agent/$v/linux-$arch/agent" > dist/manifest-linux-$arch.json
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: "client/dist/*.deb\nclient/dist/*.rpm\nclient/dist/manifest-*.json" }
+
+  macos:
+    needs: build
+    runs-on: macos-latest
+    defaults: { run: { working-directory: client } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: client/go.mod }
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: client/dist }
+      - name: Sertifikatlar va notary profili
+        run: |
+          echo "${{ secrets.MACOS_CERTS_P12_BASE64 }}" | base64 --decode > "$RUNNER_TEMP/certs.p12"
+          security create-keychain -p ci build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p ci build.keychain
+          security import "$RUNNER_TEMP/certs.p12" -k build.keychain -P "${{ secrets.MACOS_CERTS_PASSWORD }}" -T /usr/bin/codesign -T /usr/bin/productsign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
+          xcrun notarytool store-credentials school-agent --apple-id "${{ secrets.APPLE_ID }}" \
+            --team-id "${{ secrets.APPLE_TEAM_ID }}" --password "${{ secrets.APPLE_APP_PASSWORD }}"
+      - name: pkg (codesign + notarization)
+        env:
+          DEV_ID_APP: ${{ secrets.DEV_ID_APP }}
+          DEV_ID_INSTALLER: ${{ secrets.DEV_ID_INSTALLER }}
+          NOTARY_PROFILE: school-agent
+        run: |
+          chmod +x dist/darwin-*/* installer/macos/build-pkg.sh installer/macos/scripts/*
+          for arch in amd64 arm64; do VERSION=${{ needs.build.outputs.version }} ARCH=$arch ./installer/macos/build-pkg.sh; done
+      - name: Update manifestlari (Ed25519, codesign'dan keyin)
+        env: { RELEASE_SIGNING_KEY: "${{ secrets.RELEASE_SIGNING_KEY }}" }
+        run: |
+          v=${{ needs.build.outputs.version }}
+          for arch in amd64 arm64; do
+            # build-pkg.sh imzolagan binary'ni pkg ichidan emas, dist'dan olamiz — shuning uchun qayta imzolaymiz
+            codesign --force --options runtime --timestamp --sign "${{ secrets.DEV_ID_APP }}" dist/darwin-$arch/agent
+            go run ./cmd/signtool sign --version $v --platform darwin-$arch --file dist/darwin-$arch/agent \
+              --url "https://downloads.example.uz/agent/$v/darwin-$arch/agent" > dist/manifest-darwin-$arch.json
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: "client/dist/*.pkg\nclient/dist/manifest-*.json" }
+
+  publish:
+    needs: [build, windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out }
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/windows/installer/*.exe
+            out/linux/*.deb
+            out/linux/*.rpm
+            out/macos/*.pkg
+      # Binary'larni downloads serveriga yuklash (infratuzilmaga qarab) va backend'da
+      # relizni rollout_percent = 0 bilan ro'yxatga olish. Foizni admin panelda oshirasiz.
+      - name: Backend'da relizni ro'yxatga olish
+        run: |
+          for m in $(find out -name 'manifest-*.json'); do
+            curl -fsS -X POST "${{ secrets.API_URL }}/api/updates/releases" \
+              -H "Authorization: Bearer ${{ secrets.ADMIN_API_TOKEN }}" \
+              -H "Content-Type: application/json" --data-binary "@$m"
+          done

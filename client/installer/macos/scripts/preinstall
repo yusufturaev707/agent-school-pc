@@ -1,0 +1,17 @@
+#!/bin/sh
+# Collector uchun yashirin tizim foydalanuvchisi: _schoolagent
+set -e
+if ! dscl . -read /Users/_schoolagent >/dev/null 2>&1; then
+    # Bo'sh UID/GID'ni 400-499 oralig'idan topamiz
+    ID=400
+    while dscl . -search /Users UniqueID $ID | grep -q . || dscl . -search /Groups PrimaryGroupID $ID | grep -q .; do
+        ID=$((ID + 1))
+    done
+    dscl . -create /Groups/_schoolagent PrimaryGroupID $ID
+    dscl . -create /Users/_schoolagent
+    dscl . -create /Users/_schoolagent UniqueID $ID
+    dscl . -create /Users/_schoolagent PrimaryGroupID $ID
+    dscl . -create /Users/_schoolagent UserShell /usr/bin/false
+    dscl . -create /Users/_schoolagent NFSHomeDirectory /var/empty
+    dscl . -create /Users/_schoolagent IsHidden 1
+fi

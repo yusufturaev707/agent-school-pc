@@ -1,0 +1,30 @@
+# /etc/systemd/system/school-api.service
+# REST API + WebSocket (admin panel va agentlar uchun). nginx orqasida ishlaydi.
+[Unit]
+Description=School Agent - API
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=school
+Group=school
+WorkingDirectory=/opt/school-backend
+EnvironmentFile=/opt/school-backend/.env
+# Har ishga tushishda yangi migratsiyalar qo'llanadi (qo'llanganlari o'tkazib yuboriladi)
+ExecStartPre=/opt/school-backend/.venv/bin/python -m app.migrate
+# Faqat localhost — tashqaridan nginx orqali kiriladi
+ExecStart=/opt/school-backend/.venv/bin/uvicorn app.main:app \
+    --host 127.0.0.1 --port 8000 --workers 4 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+
+# Xavfsizlik: tizim fayllarini o'zgartira olmaydi
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/opt/school-backend
+
+[Install]
+WantedBy=multi-user.target

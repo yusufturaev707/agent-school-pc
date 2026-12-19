@@ -1,0 +1,25 @@
+[Unit]
+Description=School Device Agent
+Wants=network-online.target
+After=network-online.target school-agent-guardian.service
+
+[Service]
+Type=simple
+# "current" — Guardian update paytida almashtiradigan symlink (A/B sxema)
+ExecStart=/opt/school-agent/current/agent service
+User=school-agent
+Group=school-agent
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+# Minimal huquq: root emas, yangi privilegiya ololmaydi, tizim fayllari faqat o'qish uchun
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ReadWritePaths=/etc/school-agent /var/lib/school-agent /var/log/school-agent /run/school-agent
+
+[Install]
+WantedBy=multi-user.target

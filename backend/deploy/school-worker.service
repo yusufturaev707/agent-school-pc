@@ -1,0 +1,26 @@
+# /etc/systemd/system/school-worker.service
+# MQTT ingestion worker: agent hodisalarini bazaga yozadi, online/offline holatini kuzatadi.
+[Unit]
+Description=School Agent - MQTT ingestion worker
+After=network-online.target postgresql.service redis-server.service emqx.service school-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=school
+Group=school
+WorkingDirectory=/opt/school-backend
+EnvironmentFile=/opt/school-backend/.env
+ExecStart=/opt/school-backend/.venv/bin/python -m app.ingest.worker
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/opt/school-backend
+
+[Install]
+WantedBy=multi-user.target

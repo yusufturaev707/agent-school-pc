@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=School Device Agent Helper
+Comment=Aktiv dasturdan foydalanish vaqtini hisoblaydi
+Exec=/opt/school-agent/current/agent --helper
+NoDisplay=true
+Terminal=false
+X-GNOME-Autostart-enabled=true
