@@ -81,6 +81,18 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/geo/devices", s.user(s.geoDevices))
 	mux.HandleFunc("PUT /api/geo/schools/{id}/location", s.user(s.setSchoolLocation))
 
+	// Tuzilmani boshqarish (viloyat / tuman / maktab CRUD) — org.go
+	mux.HandleFunc("GET /api/org/children", s.user(s.orgChildren))
+	mux.HandleFunc("POST /api/org/regions", s.user(s.createRegion))
+	mux.HandleFunc("PUT /api/org/regions/{id}", s.user(s.updateRegion))
+	mux.HandleFunc("DELETE /api/org/regions/{id}", s.user(s.deleteRegion))
+	mux.HandleFunc("POST /api/org/districts", s.user(s.createDistrict))
+	mux.HandleFunc("PUT /api/org/districts/{id}", s.user(s.updateDistrict))
+	mux.HandleFunc("DELETE /api/org/districts/{id}", s.user(s.deleteDistrict))
+	mux.HandleFunc("POST /api/org/schools", s.user(s.createSchool))
+	mux.HandleFunc("PUT /api/org/schools/{id}", s.user(s.updateSchool))
+	mux.HandleFunc("DELETE /api/org/schools/{id}", s.user(s.deleteSchool))
+
 	// Agent relizlari (staged rollout)
 	mux.HandleFunc("GET /api/updates/releases", s.user(s.listReleases))
 	mux.HandleFunc("POST /api/updates/releases", s.user(s.createRelease))

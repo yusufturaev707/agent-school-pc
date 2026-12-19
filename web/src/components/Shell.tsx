@@ -75,6 +75,8 @@ export function Shell() {
         { to: "/map", label: "Xarita", hint: "2D / 3D, maktablar", icon: "map" },
         { to: "/explore", label: EXPLORE_LABEL[user.role], icon: user.role === "republic" ? "grid" : "school" },
         { to: "/devices", label: "Kompyuterlar", icon: "monitor", count: total ?? undefined },
+        // Maktab admini tuzilmani o'zgartira olmaydi — menyuda ko'rsatilmaydi
+        ...(user.role !== "school" ? [{ to: "/org", label: "Tuzilmani boshqarish", hint: "Viloyat, tuman, maktab qo'shish", icon: "edit" as IconName }] : []),
       ],
     },
     {
@@ -254,6 +256,7 @@ const PAGES: { title: string; to: string; words: string }[] = [
   { title: "Xarita (2D / 3D)", to: "/map", words: "xarita map 3d hudud viloyat tuman maktab joylashuv" },
   { title: "Hududlar va maktablar", to: "/explore", words: "hudud viloyat tuman maktab jadval" },
   { title: "Kompyuterlar ro'yxati", to: "/devices", words: "kompyuter ro'yxat qurilma" },
+  { title: "Tuzilmani boshqarish", to: "/org", words: "tuzilma boshqarish qo'shish tahrirlash o'chirish viloyat tuman maktab crud" },
   { title: "Ogohlantirishlar", to: "/alerts", words: "ogohlantirish xavf alert tamper hardware" },
   { title: "Agent yangilanishlari", to: "/updates", words: "yangilanish versiya reliz rollout" },
 ];
@@ -305,7 +308,7 @@ function GlobalSearch() {
   const hits: SearchHit[] = useMemo(() => {
     const term = q.trim().toLowerCase();
     if (!term) return [];
-    const pages = PAGES.filter((p) => (p.to !== "/updates" || user.role === "republic") && (p.title.toLowerCase().includes(term) || p.words.includes(term))).map(
+    const pages = PAGES.filter((p) => (p.to !== "/updates" || user.role === "republic") && (p.to !== "/org" || user.role !== "school") && (p.title.toLowerCase().includes(term) || p.words.includes(term))).map(
       (p) => ({ key: p.to, title: p.title, sub: "Bo'lim", kind: "Sahifa", to: p.to }),
     );
     const devs = devices.map((d) => ({ key: d.id, title: d.hostname, sub: d.school_name, kind: "Kompyuter", to: `/devices/${d.id}`, device: d }));

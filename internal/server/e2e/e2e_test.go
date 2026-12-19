@@ -814,3 +814,101 @@ func TestGeo(t *testing.T) {
 		t.Fatalf("boshqa viloyat doirasi: %+v", sr.Items)
 	}
 }
+
+// TestOrg — tuzilma CRUD: huquqlar, takroriy kod, ko'chirish (kompyuterlar ham), ichi bo'sh bo'lmaganini o'chirmaslik.
+func TestOrg(t *testing.T) {
+	e := setup(t)
+	type created struct {
+		ID int32 `json:"id"`
+	}
+	type children struct {
+		Level     *string `json:"level"`
+		CanManage bool    `json:"can_manage"`
+		Items     []struct {
+			ID       int32    `json:"id"`
+			Code     string   `json:"code"`
+			Name     string   `json:"name"`
+			Latitude *float64 `json:"latitude"`
+			Children int      `json:"children"`
+			Devices  int      `json:"devices"`
+		} `json:"items"`
+	}
+
+	// --- viloyat (respublika admini)
+	var reg created
+	e.call("POST", "/api/org/regions", "", map[string]any{"code": "Bad Code", "name": "X viloyati"}, 422, nil)
+	e.call("POST", "/api/org/regions", "", map[string]any{"code": "o" + e.suffix, "name": "  Yangi   viloyat "}, 201, &reg)
+	e.call("POST", "/api/org/regions", "", map[string]any{"code": "o" + e.suffix, "name": "Takror"}, 409, nil)
+	e.call("PUT", fmt.Sprintf("/api/org/regions/%d", reg.ID), "", map[string]any{"code": "o" + e.suffix, "name": "Yangi viloyati"}, 200, nil)
+	if n := e.count(`SELECT count(*) FROM regions WHERE id = $1 AND name = 'Yangi viloyati'`, reg.ID); n != 1 {
+		t.Fatal("viloyat nomi yangilanmadi")
+	}
+
+	// --- tuman va maktab
+	var dist, school created
+	e.call("POST", "/api/org/districts", "", map[string]any{"region_id": reg.ID, "code": "1703202", "name": "Asaka tumani"}, 201, &dist)
+	e.call("POST", "/api/org/districts", "", map[string]any{"region_id": reg.ID, "code": "1703202", "name": "Takror"}, 409, nil)
+	e.call("POST", "/api/org/districts", "", map[string]any{"region_id": 32000, "code": "x1", "name": "Yo'q viloyat"}, 422, nil)
+	e.call("POST", "/api/org/schools", "", map[string]any{"district_id": dist.ID, "code": "AS-001", "name": "1-son maktab", "latitude": 40.64, "longitude": 72.24}, 201, &school)
+	e.call("POST", "/api/org/schools", "", map[string]any{"district_id": dist.ID, "code": "AS-002", "name": "2-son maktab", "latitude": 72.24, "longitude": 40.64}, 422, nil)
+
+	var ch children
+	e.call("GET", fmt.Sprintf("/api/org/children?level=district&id=%d", dist.ID), "", nil, 200, &ch)
+	if !ch.CanManage || len(ch.Items) != 1 || ch.Items[0].Code != "AS-001" || ch.Items[0].Latitude == nil {
+		t.Fatalf("tuman maktablari: %+v", ch)
+	}
+	e.call("GET", fmt.Sprintf("/api/org/children?level=region&id=%d", reg.ID), "", nil, 200, &ch)
+	if len(ch.Items) != 1 || ch.Items[0].Children != 1 {
+		t.Fatalf("viloyat tumanlari: %+v", ch)
+	}
+
+	// --- huquqlar: viloyat admini o'z viloyatida ishlaydi, boshqasida — yo'q
+	login := func(user, role, col string, id int32) string {
+		hash, _ := auth.HashPassword("org-password-123")
+		e.exec(fmt.Sprintf(`INSERT INTO users (username, password_hash, role, %s) VALUES ($1, $2, $3, $4)`, col), user+e.suffix, hash, role, id)
+		var l struct {
+			AccessToken string `json:"access_token"`
+		}
+		e.call("POST", "/api/auth/login", "", map[string]string{"username": user + e.suffix, "password": "org-password-123"}, 200, &l)
+		return l.AccessToken
+	}
+	var testRegion int32
+	_ = e.pool.QueryRow(context.Background(), `SELECT id FROM regions WHERE code = $1`, "r"+e.suffix).Scan(&testRegion)
+	regTok := login("oreg", "region", "region_id", reg.ID)
+	e.call("POST", "/api/org/regions", regTok, map[string]any{"code": "z" + e.suffix, "name": "Ruxsatsiz"}, 403, nil)
+	e.call("POST", "/api/org/districts", regTok, map[string]any{"region_id": testRegion, "code": "z1", "name": "Begona"}, 403, nil)
+	e.call("POST", "/api/org/schools", regTok, map[string]any{"district_id": dist.ID, "code": "AS-003", "name": "3-son maktab"}, 201, nil)
+	e.call("PUT", fmt.Sprintf("/api/org/districts/%d", dist.ID), regTok, map[string]any{"code": "1703202", "name": "Asaka tumani", "region_id": testRegion}, 403, nil)
+
+	distTok := login("odist", "district", "district_id", dist.ID)
+	e.call("POST", "/api/org/schools", distTok, map[string]any{"district_id": dist.ID, "code": "AS-004", "name": "4-son maktab"}, 201, nil)
+	e.call("POST", "/api/org/districts", distTok, map[string]any{"region_id": reg.ID, "code": "z2", "name": "Ruxsatsiz"}, 403, nil)
+	e.call("GET", fmt.Sprintf("/api/org/children?level=region&id=%d", reg.ID), distTok, nil, 403, nil)
+	e.call("GET", fmt.Sprintf("/api/org/children?level=district&id=%d", dist.ID), distTok, nil, 200, &ch)
+	if !ch.CanManage || len(ch.Items) != 3 {
+		t.Fatalf("tuman admini ro'yxati: %+v", ch)
+	}
+
+	// --- ko'chirish: test maktabi (kompyuteri bilan) yangi tumanga — kompyuter yo'li ham yangilanadi
+	old := e.schoolID()
+	e.exec(`INSERT INTO devices (school_id, district_id, region_id, hostname, os, token_hash)
+		SELECT s.id, s.district_id, d.region_id, 'ORG-1', 'windows', $2 FROM schools s JOIN districts d ON d.id = s.district_id WHERE s.id = $1`, old, "org-"+e.suffix)
+	var moved struct {
+		Moved int `json:"moved_devices"`
+	}
+	e.call("PUT", fmt.Sprintf("/api/org/schools/%d", old), "", map[string]any{"code": "s1", "name": "Test maktab", "district_id": dist.ID}, 200, &moved)
+	if moved.Moved != 1 || e.count(`SELECT count(*) FROM devices WHERE school_id = $1 AND district_id = $2 AND region_id = $3`, old, dist.ID, reg.ID) != 1 {
+		t.Fatalf("kompyuter yangi tumanga o'tmadi: %+v", moved)
+	}
+	e.call("PUT", "/api/org/schools/999999999", "", map[string]any{"code": "s1", "name": "Yo'q"}, 404, nil)
+
+	// --- o'chirish: ichida narsa bo'lsa — 409, bo'sh bo'lsa — 200
+	e.call("DELETE", fmt.Sprintf("/api/org/schools/%d", old), "", nil, 409, nil)            // kompyuter bor
+	e.call("DELETE", fmt.Sprintf("/api/org/districts/%d", dist.ID), "", nil, 409, nil)      // maktablar bor
+	e.call("DELETE", fmt.Sprintf("/api/org/regions/%d", reg.ID), "", nil, 409, nil)         // tuman bor
+	e.call("DELETE", fmt.Sprintf("/api/org/schools/%d", school.ID), distTok, nil, 200, nil) // bo'sh maktab
+	e.call("DELETE", fmt.Sprintf("/api/org/regions/%d", reg.ID), regTok, nil, 403, nil)     // faqat respublika
+	if e.count(`SELECT count(*) FROM schools WHERE id = $1`, school.ID) != 0 {
+		t.Fatal("maktab o'chmadi")
+	}
+}

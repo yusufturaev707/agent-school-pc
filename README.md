@@ -72,6 +72,7 @@ internet bo'lmasa xarita fonsiz ishlaydi, qolgan hamma narsa ichki tarmoqda to'l
 | Umumiy panel | hozir onlayn (jonli), KPI, bugungi va kechagi soatlik faollik, hududlar xaritasi va reytingi, dasturlar, OS, salomatlik, jonli lenta |
 | Tahlil | **hisobot konstruktori** — istalgan ko'rsatkichni istalgan kesimda (pastda) |
 | Hududlar | respublika → viloyat → tuman → maktab → kompyuterlar; xarita, saralanadigan jadval, CSV |
+| Tuzilmani boshqarish | viloyat, tuman, maktab qo'shish / tahrirlash / ko'chirish / o'chirish (pastda) |
 | Kompyuterlar | faset filtrlar (raqamlari bilan), qidiruv, tezkor ko'rish paneli, kartochka |
 | Ogohlantirishlar | kunlik dinamika, turlari, hududlar, "hal qilindi" belgilash, CSV |
 | Yangilanishlar | relizlar va bosqichma-bosqich tarqatish (faqat respublika) |
@@ -99,6 +100,28 @@ API: `GET /api/analytics/catalog`, `POST /api/analytics/query`, `GET /api/analyt
 Admin panel uni avtomatik ko'radi (frontendni o'zgartirish shart emas). SQL'ga faqat katalogdagi ifodalar kiradi,
 foydalanuvchi qiymatlari doim `$1, $2 ...` parametrlari orqali — SQL injection mumkin emas.
 `go test ./internal/server/e2e` katalogdagi har bir ko'rsatkich va kesim SQL'ini haqiqiy bazada tekshiradi.
+
+### Tuzilmani boshqarish (viloyat / tuman / maktab)
+
+`/org` sahifasi — "Hududlar" kabi pog'onama-pog'ona: viloyatlar → tumanlar → maktablar jadvali, qidiruv,
+qo'shish, tahrirlash va o'chirish.
+
+| Kim | Nima qila oladi |
+|---|---|
+| Respublika admini | hammasi: viloyat, tuman, maktab; tumanni boshqa viloyatga ko'chirish |
+| Viloyat admini | o'z viloyatida tuman va maktab; maktabni viloyat ichida boshqa tumanga ko'chirish |
+| Tuman admini | o'z tumanida maktab |
+| Maktab admini | ko'rish (menyuda ko'rinmaydi) |
+
+- **O'chirish** faqat ichi bo'sh bo'lsa: tuman, maktab, kompyuter yoki foydalanuvchi bor bo'lsa server rad etadi
+  (409) va nima xalaqit berayotganini aytadi — tasodifan ma'lumot yo'qolmaydi.
+- **Ko'chirish:** maktab boshqa tumanga o'tkazilsa, uning kompyuterlari ham (statistika uchun saqlanadigan
+  tuman/viloyat ID'lari) shu tranzaksiyada yangilanadi.
+- **Kodlar:** viloyat — kichik lotin harflari (`andijon`; xarita shu bilan topadi), tuman — SOATO kodi tavsiya
+  etiladi (`1703202` — xaritadagi chegaraga avtomatik bog'lanadi), maktab — masalan `AND-001`. Takroriy kod — 409.
+- Har o'zgarish server jurnaliga yoziladi: `tuzilma o'zgardi user=... action=create|update|delete ...`.
+
+API: `GET /api/org/children?level=&id=`, `POST|PUT|DELETE /api/org/{regions|districts|schools}[/{id}]`.
 
 ### Xarita
 

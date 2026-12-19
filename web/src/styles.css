@@ -338,6 +338,23 @@ button:disabled, .btn:disabled, .btn-ghost:disabled, .btn-tonal:disabled { opaci
 .text-btn { border: 0; background: transparent; color: var(--primary); font-weight: 600; font-size: 0.875rem; height: 2.25rem; padding: 0 0.75rem; border-radius: 1.125rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.375rem; }
 .text-btn:hover { background: var(--surface-2); }
 
+/* --- tuzilmani boshqarish (OrgPage) --- */
+.org-search { width: 16rem; }
+@media (max-width: 600px) { .org-search { width: 100%; } .card-actions:has(.org-search) { width: 100%; } }
+.org-name { display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; color: var(--primary); }
+.org-table td.org-actions { text-align: right; padding-top: 0.25rem; padding-bottom: 0.25rem; }
+.org-table td.org-actions .icon-btn { display: inline-grid; width: 2.375rem; height: 2.375rem; }
+.org-actions-h { width: 6rem; }
+.org-form { display: flex; flex-direction: column; gap: 0.25rem; }
+.org-form .field { display: flex; }
+.org-form small { font-size: 0.75rem; line-height: 1.35; }
+.org-loc { border: 1px solid var(--outline-variant); border-radius: 0.75rem; padding: 0.5rem 0.875rem 0.75rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.75rem; margin: 0.25rem 0 0.75rem; }
+.org-loc legend { font-size: 0.75rem; font-weight: 600; color: var(--on-surface-variant); padding: 0 0.25rem; }
+.org-loc small { grid-column: 1 / -1; }
+.org-warn { display: flex; gap: 0.375rem; align-items: flex-start; background: var(--warning-container); color: var(--on-warning-container); border-radius: 0.75rem; padding: 0.625rem 0.75rem; font-size: 0.8125rem; line-height: 1.4; margin: 0.25rem 0 0; }
+.btn-danger-fill { background: var(--error); color: var(--on-error, #fff); }
+.btn:disabled { opacity: 0.45; cursor: default; filter: none; }
+
 /* --- formalar --- */
 select, input[type="search"], input[type="text"], input[type="date"], input:not([type]), input[type="password"], input[type="number"], textarea {
   font: inherit; font-size: 0.875rem; color: var(--on-surface); background: var(--surface);
@@ -409,7 +426,7 @@ select:focus, input:focus, textarea:focus { outline: 2px solid var(--primary); o
 .card-head h2 { font-size: 1.125rem; line-height: 1.625rem; }
 .card-head > div:first-child { flex: 1 1 13.75rem; min-width: 0; }
 .card-head p { margin: 2px 0 0; font-size: 0.8125rem; color: var(--on-surface-variant); }
-.card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; flex: 0 0 auto; max-width: 100%; }
 .is-loading { opacity: 0.55; transition: opacity 0.2s; }
 .label { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--on-surface-variant); }
 

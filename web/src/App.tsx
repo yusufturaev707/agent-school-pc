@@ -10,6 +10,7 @@ import { DevicePage } from "./pages/DevicePage";
 import { DevicesPage } from "./pages/DevicesPage";
 import { ExplorePage } from "./pages/ExplorePage";
 import { MapPage } from "./pages/MapPage";
+import { OrgPage } from "./pages/OrgPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { UpdatesPage } from "./pages/UpdatesPage";
@@ -37,6 +38,7 @@ export function App() {
               <Route path="analytics" element={<AnalyticsPage />} />
               <Route path="explore" element={<ExplorePage />} />
               <Route path="map" element={<MapPage />} />
+              <Route path="org" element={<OrgPage />} />
               <Route path="devices" element={<DevicesPage />} />
               <Route path="devices/:id" element={<DevicePage />} />
               <Route path="alerts" element={<AlertsPage />} />
