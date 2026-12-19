@@ -58,11 +58,10 @@ bir martalik kod kerak. Oyna sarlavhalari, klaviatura yoki ekran ma'lumotlari
 Backend Debian / Ubuntu serverda to'g'ridan-to'g'ri ishlaydi: apt paketlari, systemd va nginx.
 To'liq qadamma-qadam qo'llanma: **[docs/deploy-debian.md](docs/deploy-debian.md)**.
 
-Kod serverga yopiq GitHub repozitoriyidan, faqat o'qish huquqi bor deploy key orqali olinadi
-(qo'llanmaning 3-bo'limi):
+Kod serverga GitHub'dan olinadi (repozitoriy ochiq, kalit kerak emas):
 
 ```bash
-sudo git clone github-school:yusufturaev707/agent-school-pc.git /opt/school-src
+sudo git clone https://github.com/yusufturaev707/agent-school-pc.git /opt/school-src
 ```
 
 Qisqacha:

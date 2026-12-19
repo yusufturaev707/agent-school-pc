@@ -78,46 +78,8 @@ SQL
 
 ## 3. Backend kodi
 
-Kod GitHub'dan olinadi. Repozitoriy yopiq (private), shuning uchun server unga **deploy key** bilan
-kiradi. Deploy key faqat shu bitta repozitoriyga, faqat o'qish uchun ruxsat beradi. Server buzilsa ham,
-undagi kalit bilan boshqa repozitoriylaringizga kirib bo'lmaydi va kodni o'zgartirib bo'lmaydi.
-
-### 3.1. Deploy key yaratish (bir marta)
-
-Serverda:
-
-```bash
-sudo install -d -m 700 /root/.ssh
-sudo ssh-keygen -t ed25519 -N "" -C "school-server deploy key" -f /root/.ssh/school_deploy
-sudo cat /root/.ssh/school_deploy.pub          # shu qatorni nusxalang
-```
-
-GitHub'da: repozitoriy → **Settings** → **Deploy keys** → **Add deploy key**.
-* Title: `school-server`
-* Key: nusxalangan qator (`ssh-ed25519 AAAA... school-server deploy key`)
-* **Allow write access** belgilanmasin: server faqat o'qiydi.
-
-Serverda SSH'ga shu kalitni ishlatishni aytamiz:
-
-```bash
-sudo tee -a /root/.ssh/config >/dev/null <<'EOF'
-Host github-school
-    HostName github.com
-    User git
-    IdentityFile /root/.ssh/school_deploy
-    IdentitiesOnly yes
-EOF
-sudo chmod 600 /root/.ssh/config
-
-sudo ssh -T github-school
-```
-
-Oxirgi buyruq birinchi marta GitHub'ning kalit barmoq izini (fingerprint) ko'rsatib, tasdiq so'raydi.
-Uni docs.github.com'dagi "GitHub's SSH key fingerprints" sahifasi bilan solishtiring, mos kelsa `yes`
-deb yozing. Javob `Hi yusufturaev707/agent-school-pc! You've successfully authenticated...` bo'lsa,
-hammasi to'g'ri.
-
-### 3.2. Kodni olish
+Kod GitHub'dan olinadi. Repozitoriy ochiq (public), shuning uchun serverga SSH kalit, token yoki
+parol kerak emas: oddiy `git clone` va `git pull` ishlaydi.
 
 Ikki papka ishlatiladi:
 
@@ -129,7 +91,7 @@ Ikki papka ishlatiladi:
 Ular alohida bo'lgani uchun `git pull` maxfiy fayllarga (`.env`, `certs/`) hech qachon tegmaydi.
 
 ```bash
-sudo git clone github-school:yusufturaev707/agent-school-pc.git /opt/school-src
+sudo git clone https://github.com/yusufturaev707/agent-school-pc.git /opt/school-src
 sudo mkdir -p /opt/school-backend
 sudo rsync -a /opt/school-src/backend/ /opt/school-backend/
 cd /opt/school-backend
@@ -140,10 +102,9 @@ sudo env $(cat /etc/uv.env) uv sync --frozen --no-dev
 `--frozen` bayrog'i `uv.lock`ni o'zgartirmaydi. Serverga kompyuteringizdagi va testdan o'tgan
 versiyalarning aynan o'zi tushadi.
 
-> Repozitoriy yopiq bo'lsa ham, `.env`, `certs/`, `*.key` va boshqa maxfiy fayllar unga
-> tushmasligi kerak. Repozitoriyga kirish huquqi bor har kim (yoki keyinchalik u ochiq qilinsa, hamma)
-> ularni ko'rib qoladi. Bu fayllar `.gitignore` orqali chiqarib tashlangan. Commit'dan oldin
-> `git status` bilan tekshirib turing.
+> Repozitoriy ochiq: undagi hamma narsani internetda istalgan odam ko'radi. `.env`, `certs/`, `*.key`,
+> `release.pub` va boshqa maxfiy fayllar `.gitignore` orqali chiqarib tashlangan. Ularni hech qachon
+> commit qilmang va commit'dan oldin `git status` bilan tekshirib turing.
 
 ## 4. Kalitlar va `.env`
 
