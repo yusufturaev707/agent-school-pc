@@ -170,17 +170,24 @@ Skript quyidagilarni bajaradi:
 
 Har ishga tushishda bajarilmagan DB migratsiyalari avtomatik qo'llanadi (`ExecStartPre=... migrate`, `serve` ham o'zi tekshiradi).
 
-Boshlang'ich ma'lumotlar: 14 ta viloyat va respublika darajasidagi `admin` foydalanuvchi.
-`-schools-csv` berilmasa, har viloyatga 2 ta tuman va har tumanga 3 tadan namunaviy maktab yaratiladi:
+Boshlang'ich ma'lumotlar: 14 ta viloyat, 199 ta tuman (SOATO kodlari bilan), real maktablar va respublika
+darajasidagi `admin` foydalanuvchi. Maktablar ro'yxati repo ichida — `deploy/data/uz-schools.csv`
+(OpenStreetMap'dan, ~5500 maktab koordinatasi bilan; manba va cheklovlari: `deploy/data/README.md`):
 
 ```bash
 sudo -u school school-server seed -config /etc/school-server/config.yaml \
-    -admin-password 'KAMIDA-10-BELGILI-PAROL'
+    -admin-password 'KAMIDA-10-BELGILI-PAROL' \
+    -schools-csv /opt/agent-school-pc/deploy/data/uz-schools.csv
+```
 
-# Haqiqiy ro'yxat bilan (CSV ustunlari: region_code,district_code,district_name,school_code,school_name
-#   va ixtiyoriy latitude,longitude — maktab xaritada aniq joyida turadi; district_code SOATO bo'lsa xaritaga avtomatik bog'lanadi):
-# sudo -u school school-server seed -config /etc/school-server/config.yaml \
-#     -admin-password '...' -schools-csv /path/schools.csv
+`-schools-csv` berilmasa — har viloyatga 2 ta tuman va 3 tadan **namunaviy** maktab (faqat sinov uchun).
+
+Keyinchalik ro'yxatni yangilash yoki boshqa (masalan, vazirlikdan olingan) CSV'ni qo'shish — admin paroliga
+tegmaydi, takror ishga tushirish xavfsiz (kod bo'yicha yangilanadi):
+
+```bash
+sudo -u school school-server import-schools -config /etc/school-server/config.yaml \
+    -csv /opt/agent-school-pc/deploy/data/uz-schools.csv
 ```
 
 Tekshirish:

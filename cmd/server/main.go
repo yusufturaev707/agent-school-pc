@@ -56,6 +56,8 @@ func main() {
 		err = migrate(args)
 	case "seed":
 		err = seed(args)
+	case "import-schools":
+		err = importSchools(args)
 	case "keygen":
 		err = keygen(args)
 	case "version":
@@ -76,6 +78,7 @@ func usage() {
   serve     HTTP + WebSocket serverni ishga tushiradi
   migrate   DB migratsiyalarini bajaradi
   seed      viloyatlar, tuman/maktablar va admin foydalanuvchini yaratadi
+  import-schools  mavjud bazaga tuman va maktablarni CSV'dan qo'shadi (-csv)
   keygen    buyruqlarni imzolash kalitini (command.key) yaratadi
   version   versiyani ko'rsatadi
 

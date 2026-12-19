@@ -123,6 +123,18 @@ qo'shish, tahrirlash va o'chirish.
 
 API: `GET /api/org/children?level=&id=`, `POST|PUT|DELETE /api/org/{regions|districts|schools}[/{id}]`.
 
+### Real maktablar ro'yxati
+
+`deploy/data/uz-schools.csv` — 14 hudud, 199 tuman (SOATO kodi bilan, xaritaga to'liq bog'lanadi) va
+OpenStreetMap'dagi ~5500 umumta'lim maktabi koordinatasi bilan. Qayta yaratish (HDX'dagi eng yangi eksportdan):
+
+```bash
+go run ./tools/osmschools          # → deploy/data/uz-schools.csv, statistikani chiqaradi
+```
+
+OSM to'liq emas (O'zbekistonda ~10 mingdan ortiq maktab bor) — qolganlarini admin paneldagi "Tuzilmani boshqarish"
+sahifasidan yoki vazirlik ro'yxatidan CSV orqali qo'shing. Batafsil: `deploy/data/README.md`.
+
 ### Xarita
 
 `/map` sahifasi (va "Hududlar" ichidagi kichik xarita) — [MapLibre GL JS](https://maplibre.org) (BSD-3, ochiq manbali
@@ -145,8 +157,8 @@ API kalit va so'rov limiti yo'q).
 - **Rang:** hudud — tanlangan ko'rsatkich (onlayn ulushi, ish soati, ogohlantirish ...); maktab — kompyuterlarining
   onlayn ulushi (yashil ≥ 80%, sariq 40–80%, qizil < 40%, kulrang — kompyuter yo'q).
 - **2D / 3D:** 3D'da hudud balandligi ko'rsatkichga, maktab ustuni kompyuterlar soniga mutanosib.
-- **Maktab joylashuvi:** maktabni bosing → "Joylashuvni belgilash" → xaritada nuqtani bosing. Ommaviy: seed CSV'ga
-  `latitude,longitude` ustunlarini qo'shing. Koordinatasi yo'q maktablar tuman markazi atrofida **taxminiy**
+- **Maktab joylashuvi:** maktabni bosing → "Joylashuvni belgilash" → xaritada nuqtani bosing. Ommaviy: CSV'dagi
+  `latitude,longitude` ustunlari (`deploy/data/uz-schools.csv`da hammasida bor). Koordinatasi yo'q maktablar tuman markazi atrofida **taxminiy**
   (ichi bo'sh doira) ko'rsatiladi.
 - **Tumanni bog'lash:** bazadagi `districts.code` SOATO kodi (`1703202` yoki `03202`) bo'lsa — avtomatik;
   aks holda nomi bo'yicha ("Asaka tumani", "Andijon shahri"). Bog'lanmaganlari panelda ko'rsatiladi.
@@ -184,7 +196,8 @@ cd /opt/agent-school-pc && ./deploy/update.sh      # build + o'rnatish + restart
 ```bash
 school-server serve   -config /etc/school-server/config.yaml   # server (systemd ishlatadi; yangi migratsiyalarni o'zi qo'llaydi)
 school-server migrate -config ...                              # migratsiyalar
-school-server seed    -config ... -admin-password '...'        # viloyatlar + admin foydalanuvchi
+school-server seed    -config ... -admin-password '...' -schools-csv deploy/data/uz-schools.csv
+school-server import-schools -config ... -csv deploy/data/uz-schools.csv   # mavjud bazaga tuman/maktab qo'shish
 school-server keygen  -out command.key                         # buyruqlarni imzolash kaliti
 school-server version
 ```
