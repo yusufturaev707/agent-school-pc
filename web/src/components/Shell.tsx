@@ -66,6 +66,7 @@ export function Shell() {
       title: "Asosiy",
       items: [
         { to: "/", label: "Umumiy panel", icon: "home", end: true },
+        { to: "/command", label: "Boshqaruv markazi", hint: "Xulosalar, reyting, xavfsizlik", icon: "layers" },
         { to: "/analytics", label: "Tahlil", hint: "Istalgan kesimda statistika", icon: "chart" },
       ],
     },
@@ -252,6 +253,7 @@ interface SearchHit {
 
 const PAGES: { title: string; to: string; words: string }[] = [
   { title: "Umumiy panel", to: "/", words: "umumiy panel bosh dashboard" },
+  { title: "Boshqaruv markazi", to: "/command", words: "boshqaruv markazi rahbar xulosa reyting xavfsizlik indeks oqim" },
   { title: "Tahlil — hisobot konstruktori", to: "/analytics", words: "tahlil hisobot statistika konstruktor analytics" },
   { title: "Xarita (2D / 3D)", to: "/map", words: "xarita map 3d hudud viloyat tuman maktab joylashuv" },
   { title: "Hududlar va maktablar", to: "/explore", words: "hudud viloyat tuman maktab jadval" },

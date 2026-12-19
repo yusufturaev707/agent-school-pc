@@ -1192,3 +1192,104 @@ func TestOverview(t *testing.T) {
 	}
 	e.call("GET", "/api/events?type=nope", "", nil, 422, nil)
 }
+
+// TestCommandCenter — Boshqaruv markazi: bola tugunlar, xavfsizlik tekshiruvlari, ochiq ogohlantirishlar va xulosalar.
+func TestCommandCenter(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var regionID int
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM regions WHERE code = $1`, "r"+e.suffix).Scan(&regionID)
+	s1 := e.schoolID()
+	e.exec(`INSERT INTO schools (district_id, code, name) SELECT district_id, 's2', 'Bo''sh maktab' FROM schools WHERE id = $1`, s1)
+	e.exec(`INSERT INTO districts (region_id, code, name) VALUES ($1, 'd2', 'Bo''sh tuman')`, regionID)
+
+	newDevice := func(host, status, osVersion string) string {
+		var id string
+		err := e.pool.QueryRow(ctx, `INSERT INTO devices (school_id, district_id, region_id, hostname, os, os_version, status, token_hash, last_seen_at)
+			SELECT s.id, s.district_id, d.region_id, $2, 'windows', $3, $4, $5, now() FROM schools s JOIN districts d ON d.id = s.district_id WHERE s.id = $1
+			RETURNING id`, s1, host, osVersion, status, host+e.suffix).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	newDevice("CC-1", "online", "Windows 7 Professional 6.1")
+	nc := newDevice("CC-2", "no_connection", "Windows 10 Pro 22H2")
+	newDevice("CC-3", "offline", "Windows 11 Pro 24H2")
+	// Windows 10 "Windows 1..." deb Windows 7/8 ga adashmasligi kerak; tamper ogohlantirishi hal qilinmagan
+	e.exec(`INSERT INTO device_alerts (device_id, region_id, district_id, school_id, category, kind, occurred_at)
+		SELECT id, region_id, district_id, school_id, 'tamper', 'helper_killed', now() FROM devices WHERE id = $1`, nc)
+
+	type node struct {
+		ID           int    `json:"id"`
+		Name         string `json:"name"`
+		Schools      int    `json:"schools"`
+		Covered      int    `json:"schools_covered"`
+		Total        int    `json:"total"`
+		Online       int    `json:"online"`
+		NoConnection int    `json:"no_connection"`
+		Offline      int    `json:"offline"`
+		OpenAlerts   int    `json:"open_alerts"`
+		Alerts7d     int    `json:"alerts_7d"`
+	}
+	var res struct {
+		ChildLevel string `json:"child_level"`
+		Totals     node   `json:"totals"`
+		Children   []node `json:"children"`
+		Insights   []struct{ Tone, Title, Text string }
+		Security   struct {
+			Score  *int `json:"score"`
+			Checks []struct {
+				Key       string
+				OK, Total int
+			}
+		}
+		OpenAlerts []struct {
+			Category, Kind string
+			Alerts         int
+		} `json:"open_alerts"`
+	}
+	e.call("GET", fmt.Sprintf("/api/stats/command?level=region&id=%d", regionID), "", nil, 200, &res)
+
+	tt := res.Totals
+	if res.ChildLevel != "district" || tt.Total != 3 || tt.Online != 1 || tt.NoConnection != 1 || tt.Offline != 1 || tt.Schools != 2 || tt.Covered != 1 || tt.OpenAlerts != 1 || tt.Alerts7d != 1 {
+		t.Fatalf("jami: %+v (%s)", tt, res.ChildLevel)
+	}
+	if len(res.Children) != 2 {
+		t.Fatalf("2 ta tuman kutilgan (bo'shi ham): %+v", res.Children)
+	}
+	for _, c := range res.Children {
+		if c.Name == "Bo'sh tuman" && (c.Total != 0 || c.Schools != 0) {
+			t.Errorf("bo'sh tuman: %+v", c)
+		}
+		if c.Name != "Bo'sh tuman" && (c.Total != 3 || c.Schools != 2) {
+			t.Errorf("tuman: %+v", c)
+		}
+	}
+	checks := map[string][2]int{}
+	for _, c := range res.Security.Checks {
+		checks[c.Key] = [2]int{c.OK, c.Total}
+	}
+	if checks["os"] != [2]int{2, 3} || checks["tamper"] != [2]int{2, 3} || checks["hardware"] != [2]int{3, 3} || checks["seen"] != [2]int{3, 3} {
+		t.Errorf("tekshiruvlar: %+v", checks)
+	}
+	if res.Security.Score == nil {
+		t.Error("indeks bo'lishi kerak")
+	}
+	if len(res.OpenAlerts) != 1 || res.OpenAlerts[0].Kind != "helper_killed" || res.OpenAlerts[0].Alerts != 1 {
+		t.Errorf("ochiq ogohlantirishlar: %+v", res.OpenAlerts)
+	}
+	titles := map[string]bool{}
+	for _, in := range res.Insights {
+		titles[in.Title] = true
+	}
+	if !titles["Agent himoyasi buzilgan"] || !titles["Eskirgan operatsion tizim"] || !titles["Faollik past"] {
+		t.Errorf("xulosalar: %+v", res.Insights)
+	}
+
+	// Maktab darajasi: bola yo'q, jami baribir hisoblanadi
+	e.call("GET", fmt.Sprintf("/api/stats/command?level=school&id=%d", s1), "", nil, 200, &res)
+	if res.ChildLevel != "" || len(res.Children) != 0 || res.Totals.Total != 3 || res.Totals.Schools != 1 {
+		t.Errorf("maktab darajasi: %+v", res)
+	}
+}

@@ -96,18 +96,34 @@ func (s *Server) statsOverview(w http.ResponseWriter, r *http.Request, u auth.Us
 		return err
 	}
 
-	versions, err := s.q().AgentVersionCounts(ctx, db.AgentVersionCountsParams{RegionID: region, DistrictID: district, SchoolID: school})
+	ag, err := s.agentHealth(ctx, sc)
 	if err != nil {
 		return err
+	}
+
+	return writeJSON(w, http.StatusOK, map[string]any{
+		"generated_at":      time.Now().UTC(),
+		"alive_ttl_seconds": int(s.AliveTTL.Seconds()), // shuncha vaqt signal bo'lmasa — "aloqa yo'q"
+		"coverage":          c,
+		"agents":            ag,
+	})
+}
+
+// agentHealth — doiradagi agent versiyalari va tarqatilayotgan eng yangi relizdagilar soni.
+func (s *Server) agentHealth(ctx context.Context, sc auth.Scope) (agentHealth, error) {
+	region, district, school := sc.Filter()
+	versions, err := s.q().AgentVersionCounts(ctx, db.AgentVersionCountsParams{RegionID: region, DistrictID: district, SchoolID: school})
+	if err != nil {
+		return agentHealth{}, err
 	}
 	ag := agentHealth{Versions: versions}
 	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT version FROM agent_releases WHERE rollout_percent > 0`)
 	if err != nil {
-		return err
+		return agentHealth{}, err
 	}
 	released, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return err
+		return agentHealth{}, err
 	}
 	for _, v := range released {
 		if ag.Latest == "" || rollout.CompareVersions(v, ag.Latest) > 0 {
@@ -120,13 +136,7 @@ func (s *Server) statsOverview(w http.ResponseWriter, r *http.Request, u auth.Us
 			ag.OnLatest += v.Devices
 		}
 	}
-
-	return writeJSON(w, http.StatusOK, map[string]any{
-		"generated_at":      time.Now().UTC(),
-		"alive_ttl_seconds": int(s.AliveTTL.Seconds()), // shuncha vaqt signal bo'lmasa — "aloqa yo'q"
-		"coverage":          c,
-		"agents":            ag,
-	})
+	return ag, nil
 }
 
 // ---------------------------------------------------------------- GET /api/stats/schools

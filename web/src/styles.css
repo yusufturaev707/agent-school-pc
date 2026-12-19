@@ -870,3 +870,55 @@ select:focus, input:focus, textarea:focus { outline: 2px solid var(--primary); o
 .evfeed__body b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .evfeed__body small { color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .evfeed__time { font-size: 0.75rem; color: var(--on-surface-variant); font-variant-numeric: tabular-nums; padding-top: 2px; }
+
+/* ---------------------------------------------------------------- Boshqaruv markazi */
+.pills { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.pill { display: inline-flex; align-items: center; height: 2.25rem; padding: 0 1rem; border-radius: 1.125rem; font-size: 0.875rem; font-weight: 600; color: var(--on-surface-variant); text-decoration: none; }
+.pill:hover { background: var(--surface-2); text-decoration: none; }
+.pill.is-selected { background: var(--secondary-container, var(--primary-container)); color: var(--on-secondary-container, var(--on-primary-container)); }
+.insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr)); gap: 1rem; }
+.insight { display: flex; gap: 0.75rem; align-items: flex-start; padding: 1rem 1.125rem; border-radius: 1.25rem; text-decoration: none; color: inherit; min-height: 5.5rem; }
+a.insight:hover { filter: brightness(0.97); text-decoration: none; }
+.insight.is-loading { background: var(--surface-1); animation: pulse-bg 1.4s ease-in-out infinite; }
+.insight__ic { flex: none; margin-top: 2px; }
+.insight__title { display: block; font-size: 0.9375rem; font-weight: 700; line-height: 1.35; }
+.insight__text { display: block; margin-top: 0.25rem; font-size: 0.8125rem; line-height: 1.45; opacity: 0.92; }
+@keyframes pulse-bg { 50% { opacity: 0.55; } }
+.bigring { display: flex; flex-direction: column; align-items: center; gap: 1rem; }
+.bigring svg { width: min(100%, 15rem); height: auto; }
+.bigring__v { font-size: 2.75rem; font-weight: 700; fill: var(--on-surface); font-variant-numeric: tabular-nums; }
+.bigring__s { font-size: 0.9375rem; fill: var(--on-surface-variant); }
+.bigring__k { font-size: 0.75rem; fill: var(--outline); }
+.bigring__stats { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; text-align: center; }
+.bigring__stats .tile { padding: 0.625rem 0.375rem; align-items: center; }
+.rank--scroll { max-height: 31rem; overflow-y: auto; padding-right: 0.25rem; }
+.rank__row--sub { grid-template-columns: 1.5rem minmax(0, 1fr) minmax(3rem, 0.8fr) 3.5rem; }
+.rank__row--sub .rank__name small { display: block; font-size: 0.6875rem; color: var(--on-surface-variant); }
+.rank__row.is-selected { background: var(--primary-container); color: var(--on-primary-container); }
+.rank__row.is-selected small, .rank__row.is-selected .rank__n { color: inherit; opacity: 0.8; }
+.detail { display: flex; flex-direction: column; gap: 1rem; height: 100%; background: var(--surface-1); }
+.detail__name { margin: 0; font-size: 1.5rem; line-height: 1.3; font-weight: 700; }
+.detail__go { margin-top: auto; justify-content: center; text-decoration: none; }
+.meter--l { height: 0.625rem; border-radius: 0.3125rem; }
+.security { display: flex; flex-direction: column; gap: 0.875rem; }
+.security__score { font-size: 3.25rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.segs { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; }
+.segs > span { height: 0.625rem; border-radius: 2px; }
+.kv__row { display: contents; }
+.big-count { margin: 0 0 0.75rem; color: var(--on-surface-variant); }
+.big-count b { font-size: 1.75rem; color: var(--error); margin-right: 0.25rem; font-variant-numeric: tabular-nums; }
+.alert-kinds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+.alert-kinds li { display: flex; gap: 0.75rem; align-items: flex-start; }
+.alert-kinds__ic { flex: none; width: 2rem; height: 2rem; border-radius: 0.625rem; display: grid; place-items: center; background: var(--error-container); color: var(--on-error-container); }
+.alert-kinds__ic.cat-hardware, .alert-kinds__ic.cat-update { background: var(--warning-container); color: var(--on-warning-container); }
+.alert-kinds__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8125rem; }
+.alert-kinds__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Terminal — har ikki mavzuda qorong'i (log oynasi kabi) */
+.terminal { background: #14161c; color: #d7d9e0; border-radius: 0.875rem; padding: 0.75rem 0.875rem; font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.75rem; line-height: 1.6; max-height: 22rem; overflow: auto; }
+.terminal__line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.terminal__t { color: #7a7f8e; }
+.terminal__msg a { color: #a8c7ff; }
+.terminal__tag.t-OK { color: #6ee38a; }
+.terminal__tag.t-WARN { color: #ffb951; }
+.terminal__tag.t-ALERT, .terminal__tag.t-ERR { color: #ff8a80; }
+.terminal__tag.t-OFF { color: #9aa0ae; }

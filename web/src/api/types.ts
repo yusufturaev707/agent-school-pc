@@ -289,3 +289,32 @@ export interface EventItem {
   district_name: string;
   region_name: string;
 }
+
+/** GET /api/stats/command — Boshqaruv markazi */
+export interface CommandNode {
+  id: number;
+  name: string;
+  schools: number;
+  schools_covered: number;
+  total: number;
+  online: number;
+  no_connection: number;
+  offline: number;
+  open_alerts: number;
+  alerts_7d: number;
+  alerts_prev_7d: number;
+  active_today: number;
+  /** kecha shu vaqtgacha yoqilganlar */
+  active_yesterday: number;
+}
+export interface CommandCenter {
+  generated_at: string;
+  level: Level;
+  child_level: Level | "";
+  totals: CommandNode;
+  children: CommandNode[];
+  insights: { tone: "success" | "warning" | "error"; icon: string; title: string; text: string; link?: string }[];
+  security: { score: number | null; checks: { key: string; label: string; hint: string; ok: number; total: number }[] };
+  open_alerts: { category: string; kind: string; alerts: number; devices: number }[];
+  agent_latest: string;
+}

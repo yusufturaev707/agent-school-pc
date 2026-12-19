@@ -12,6 +12,7 @@ import { ExplorePage } from "./pages/ExplorePage";
 import { MapPage } from "./pages/MapPage";
 import { OrgPage } from "./pages/OrgPage";
 import { LoginPage } from "./pages/LoginPage";
+import { CommandPage } from "./pages/CommandPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { UpdatesPage } from "./pages/UpdatesPage";
 
@@ -35,6 +36,7 @@ export function App() {
           <Routes>
             <Route element={<Shell />}>
               <Route index element={<OverviewPage />} />
+              <Route path="command" element={<CommandPage />} />
               <Route path="analytics" element={<AnalyticsPage />} />
               <Route path="explore" element={<ExplorePage />} />
               <Route path="map" element={<MapPage />} />
