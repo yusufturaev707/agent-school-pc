@@ -98,7 +98,7 @@ func setup(t *testing.T) *env {
 	dashboard := &ws.DashboardHub{Pool: pool, RDB: rdb, JWT: jwt, Log: log}
 	rest := &api.Server{
 		Pool: pool, Presence: tracker, Commands: bus, Signer: signer, JWT: jwt, EnrollToken: enrollToken,
-		HeartbeatInterval: 30 * time.Second, UninstallCodeTTL: time.Hour, Log: log,
+		HeartbeatInterval: 30 * time.Second, AliveTTL: 90 * time.Second, UninstallCodeTTL: time.Hour, Log: log,
 	}
 	mux := http.NewServeMux()
 	rest.Register(mux)
@@ -1090,4 +1090,105 @@ func mustUUID(t *testing.T, s string) pgtype.UUID {
 		t.Fatal(err)
 	}
 	return u
+}
+
+// TestOverview — Umumiy panel: qamrov, agent salomatligi, maktablar holati va hodisalar lentasi.
+func TestOverview(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var regionID int
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM regions WHERE code = $1`, "r"+e.suffix).Scan(&regionID)
+	scope := fmt.Sprintf("level=region&id=%d", regionID)
+	s1 := e.schoolID()
+	// Ikkinchi maktab (kompyutersiz) va ikkinchi tuman (bo'sh) — qamrovda "jami"ga kiradi, "qamrab olingan"ga emas
+	e.exec(`INSERT INTO schools (district_id, code, name) SELECT district_id, 's2', 'Bo''sh maktab' FROM schools WHERE id = $1`, s1)
+	e.exec(`INSERT INTO districts (region_id, code, name) VALUES ($1, 'd2', 'Bo''sh tuman')`, regionID)
+
+	newDevice := func(host, status, version string) string {
+		var id string
+		err := e.pool.QueryRow(ctx, `INSERT INTO devices (school_id, district_id, region_id, hostname, os, status, agent_version, token_hash, last_seen_at)
+			SELECT s.id, s.district_id, d.region_id, $2, 'windows', $3, $4, $5, now() FROM schools s JOIN districts d ON d.id = s.district_id WHERE s.id = $1
+			RETURNING id`, s1, host, status, version, host+e.suffix).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	on := newDevice("OV-1", "online", "99.0.0")
+	nc := newDevice("OV-2", "no_connection", "1.0.0")
+	newDevice("OV-3", "offline", "1.0.0")
+	platform := "test-" + e.suffix
+	e.exec(`INSERT INTO agent_releases (version, platform, url, sha256, size_bytes, signature, rollout_percent) VALUES ('99.0.0', $1, 'x', 'x', 1, 'x', 10)`, platform)
+	t.Cleanup(func() { e.exec(`DELETE FROM agent_releases WHERE platform = $1`, platform) })
+
+	var ov struct {
+		AliveTTL int `json:"alive_ttl_seconds"`
+		Coverage map[string]int
+		Agents   struct {
+			Latest   string `json:"latest"`
+			OnLatest int    `json:"on_latest"`
+			Total    int    `json:"total"`
+		}
+	}
+	e.call("GET", "/api/stats/overview?"+scope, "", nil, 200, &ov)
+	want := map[string]int{"regions": 1, "regions_covered": 1, "districts": 2, "districts_covered": 1, "schools": 2, "schools_covered": 1}
+	for k, v := range want {
+		if ov.Coverage[k] != v {
+			t.Errorf("qamrov %s = %d, kutilgan %d", k, ov.Coverage[k], v)
+		}
+	}
+	if ov.AliveTTL != 90 || ov.Agents.Total != 3 || ov.Agents.OnLatest != 1 || ov.Agents.Latest == "" {
+		t.Errorf("overview: %+v", ov)
+	}
+
+	// --- maktablar: problem — aloqasiz kompyuteri bor; offline — birorta onlayn yo'q
+	var sch struct {
+		Items  []map[string]any `json:"items"`
+		Counts map[string]int   `json:"counts"`
+	}
+	e.call("GET", "/api/stats/schools?"+scope+"&filter=problem", "", nil, 200, &sch)
+	if len(sch.Items) != 1 || sch.Items[0]["no_connection"] != float64(1) || sch.Counts["all"] != 1 || sch.Counts["problem"] != 1 || sch.Counts["offline"] != 0 {
+		t.Fatalf("maktablar: %+v", sch)
+	}
+	e.call("GET", "/api/stats/schools?"+scope+"&filter=offline", "", nil, 200, &sch)
+	if len(sch.Items) != 0 {
+		t.Fatalf("oflayn maktab bo'lmasligi kerak: %+v", sch.Items)
+	}
+	e.call("GET", "/api/stats/schools?"+scope+"&filter=nope", "", nil, 422, nil)
+
+	// --- hodisalar: uch manba bitta lentada, yangisidan; daraja va tur filtri
+	now := time.Now()
+	e.exec(`INSERT INTO status_events (time, device_id, status, reason) VALUES ($1, $2, 'online', 'connect'), ($3, $4, 'no_connection', 'timeout')`,
+		now.Add(-3*time.Minute), on, now.Add(-2*time.Minute), nc)
+	e.exec(`INSERT INTO device_alerts (device_id, region_id, district_id, school_id, category, kind, occurred_at)
+		SELECT id, region_id, district_id, school_id, 'tamper', 'helper_killed', $2 FROM devices WHERE id = $1`, nc, now.Add(-time.Minute))
+	e.exec(`INSERT INTO agent_logs (time, device_id, level, message, event_id) VALUES ($1, $2, 'ERROR', 'disk to''ldi', gen_random_uuid())`, now.Add(-30*time.Second), on)
+	type evs struct {
+		Items []struct {
+			T string `json:"type"`
+			L string `json:"level"`
+			K string `json:"kind"`
+			H string `json:"hostname"`
+			S string `json:"school_name"`
+		} `json:"items"`
+	}
+	var ev evs
+	e.call("GET", "/api/events?"+scope+"&limit=10", "", nil, 200, &ev)
+	got := []string{}
+	for _, it := range ev.Items {
+		got = append(got, it.T+":"+it.L+":"+it.K+":"+it.H)
+	}
+	wantEv := []string{"log:error:ERROR:OV-1", "alert:error:helper_killed:OV-2", "status:warn:no_connection:OV-2", "status:info:online:OV-1"}
+	if strings.Join(got, ",") != strings.Join(wantEv, ",") || ev.Items[0].S != "Test maktab" {
+		t.Fatalf("hodisalar:\n got %v\nwant %v", got, wantEv)
+	}
+	e.call("GET", "/api/events?"+scope+"&severity=warn&type=status&type=alert", "", nil, 200, &ev)
+	if len(ev.Items) != 1 || ev.Items[0].K != "no_connection" {
+		t.Fatalf("filtrlangan hodisalar: %+v", ev.Items)
+	}
+	e.call("GET", "/api/events?"+scope+"&limit=2", "", nil, 200, &ev)
+	if len(ev.Items) != 2 {
+		t.Fatalf("limit: %d", len(ev.Items))
+	}
+	e.call("GET", "/api/events?type=nope", "", nil, 422, nil)
 }

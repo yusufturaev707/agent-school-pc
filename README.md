@@ -69,7 +69,7 @@ internet bo'lmasa xarita fonsiz ishlaydi, qolgan hamma narsa ichki tarmoqda to'l
 | Bo'lim | Nima bor |
 |---|---|
 | Xarita | O'zbekiston: viloyat, tuman, maktab, kompyuter; 2D / 3D; qatlamlarni yoqish-o'chirish (pastda) |
-| Umumiy panel | hozir onlayn (jonli), KPI, bugungi va kechagi soatlik faollik, hududlar xaritasi va reytingi, dasturlar, OS, salomatlik, jonli lenta |
+| Umumiy panel | hozir onlayn (jonli), maktablar qamrovi, KPI, kun davomida faollik (bugun / kecha), tizim salomatligi (agent versiyalari), hududlar xaritasi va reytingi, dasturlar, OT (eskirganlari ogohlantirish bilan), qurilmalar holati, uskuna o'zgarishlari, e'tibor talab qiladigan maktablar (CSV), jonli hodisalar. Holat — 30 soniyada va jonli xabarda, grafiklar — 5 daqiqada yangilanadi; davr URL'da (`?range=`) |
 | Tahlil | **hisobot konstruktori** — istalgan ko'rsatkichni istalgan kesimda (pastda) |
 | Hududlar | respublika → viloyat → tuman → maktab → kompyuterlar; xarita, saralanadigan jadval, CSV |
 | Tuzilmani boshqarish | viloyat, tuman, maktab qo'shish / tahrirlash / ko'chirish / o'chirish (pastda) |

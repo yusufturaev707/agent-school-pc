@@ -11,10 +11,12 @@ export interface ApiState<T> {
 
 /**
  * GET so'rov: `path` o'zgarsa — qayta yuklaydi. `path = null` — hech narsa qilmaydi.
+ * `refreshMs` — shuncha vaqtda bir qayta yuklash (faqat sahifa ko'rinib turganda; yashirin
+ * tabda so'rov yuborilmaydi, qaytib kelganda darhol yangilanadi).
  *
- *   const { data, loading } = useApi<Summary>(`/api/stats/summary${qs({...})}`);
+ *   const { data, loading } = useApi<Summary>(`/api/stats/summary${qs({...})}`, { refreshMs: 30_000 });
  */
-export function useApi<T>(path: string | null): ApiState<T> {
+export function useApi<T>(path: string | null, opts: { refreshMs?: number } = {}): ApiState<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(path !== null);
@@ -39,5 +41,26 @@ export function useApi<T>(path: string | null): ApiState<T> {
   }, [path, nonce]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
+  useRefresh(path === null ? 0 : (opts.refreshMs ?? 0), reload);
   return { data, error, loading, reload };
+}
+
+/** Davriy yangilash: `ms` da bir `reload` (0 — o'chiq). Yashirin tabda kutadi. */
+export function useRefresh(ms: number, reload: () => void) {
+  useEffect(() => {
+    if (!ms) return;
+    let last = Date.now();
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      last = Date.now();
+      reload();
+    };
+    const t = window.setInterval(() => Date.now() - last >= ms - 50 && tick(), Math.min(ms, 15_000));
+    const onVis = () => document.visibilityState === "visible" && Date.now() - last >= ms && tick();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [ms, reload]);
 }

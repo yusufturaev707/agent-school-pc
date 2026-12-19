@@ -29,6 +29,7 @@ type Server struct {
 	JWT               auth.JWT
 	EnrollToken       string
 	HeartbeatInterval time.Duration
+	AliveTTL          time.Duration // signalsiz shuncha vaqt o'tsa — "aloqa yo'q" (panelda ko'rsatiladi)
 	UninstallCodeTTL  time.Duration
 	Log               *slog.Logger
 }
@@ -71,6 +72,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/stats/top-apps", s.user(s.topApps))
 	mux.HandleFunc("GET /api/stats/alerts", s.user(s.alertsReport))
 	mux.HandleFunc("GET /api/stats/agent-versions", s.user(s.agentVersions))
+	mux.HandleFunc("GET /api/stats/overview", s.user(s.statsOverview))
+	mux.HandleFunc("GET /api/stats/schools", s.user(s.statsSchools))
+	mux.HandleFunc("GET /api/events", s.user(s.events))
 
 	// Dinamik statistika (konstruktor)
 	mux.HandleFunc("GET /api/analytics/catalog", s.user(s.analyticsCatalog))

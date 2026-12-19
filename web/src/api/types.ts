@@ -247,3 +247,45 @@ export interface AlertEvent extends LiveEventBase {
 }
 
 export type LiveEvent = StatusEvent | AlertEvent;
+
+/** GET /api/stats/overview */
+export interface Overview {
+  generated_at: string;
+  alive_ttl_seconds: number;
+  coverage: { regions: number; regions_covered: number; districts: number; districts_covered: number; schools: number; schools_covered: number };
+  agents: { latest: string; on_latest: number; total: number; versions: { version: string; devices: number }[] };
+}
+
+/** GET /api/stats/schools */
+export interface SchoolStat {
+  id: number;
+  name: string;
+  district_name: string;
+  region_name: string;
+  total: number;
+  online: number;
+  no_connection: number;
+  offline: number;
+  last_seen_at: string | null;
+}
+export interface SchoolStats {
+  items: SchoolStat[];
+  counts: { all: number; problem: number; offline: number };
+}
+
+/** GET /api/events — holat o'zgarishi, ogohlantirish yoki agent logi */
+export interface EventItem {
+  time: string;
+  type: "status" | "alert" | "log";
+  level: "info" | "warn" | "error";
+  kind: string;
+  category?: string;
+  message?: string;
+  alert_id?: number;
+  device_id: string;
+  hostname: string;
+  school_id: number;
+  school_name: string;
+  district_name: string;
+  region_name: string;
+}

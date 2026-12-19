@@ -172,7 +172,7 @@ func serve(args []string) error {
 	dashboard := &ws.DashboardHub{Pool: pool, RDB: rdb, JWT: jwt, Log: log.With("comp", "ws-dashboard")}
 	rest := &api.Server{
 		Pool: pool, Presence: tracker, Commands: bus, Signer: signer, JWT: jwt,
-		EnrollToken: cfg.EnrollToken, HeartbeatInterval: cfg.HeartbeatInterval,
+		EnrollToken: cfg.EnrollToken, HeartbeatInterval: cfg.HeartbeatInterval, AliveTTL: cfg.AliveTTL,
 		UninstallCodeTTL: cfg.UninstallCodeTTL, Log: log.With("comp", "api"),
 	}
 
