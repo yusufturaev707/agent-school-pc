@@ -63,7 +63,8 @@ Server paketlari:
 Dizayn — Material Design 3 uslubida, yorug' va qorong'i mavzu (o'ng yuqorida almashtiriladi, tanlov eslab qolinadi).
 Telefon (390px) dan 4K / keng (3440px) monitorgacha moslashadi: shrift va oraliqlar ekran kengligiga qarab silliq
 kattalashadi (`rem` + `clamp`), 1500px dan tor ekranda yon menyu ixcham holatda ochiladi.
-Tashqi CDN, shrift yoki xarita serveri ishlatilmaydi — ichki tarmoqda ham to'liq ishlaydi.
+Tashqi CDN va shrift ishlatilmaydi. Yagona tashqi manba — xaritaning fon qatlami (OpenFreeMap, pastda);
+internet bo'lmasa xarita fonsiz ishlaydi, qolgan hamma narsa ichki tarmoqda to'liq ishlaydi.
 
 | Bo'lim | Nima bor |
 |---|---|
@@ -101,8 +102,20 @@ foydalanuvchi qiymatlari doim `$1, $2 ...` parametrlari orqali — SQL injection
 
 ### Xarita
 
-`/map` sahifasi (va "Hududlar" ichidagi kichik xarita) — [MapLibre GL](https://maplibre.org) (BSD-3), internetsiz ishlaydi:
-chegaralar `web/public/geo/*.json` da (14 viloyat, 199 tuman), tashqi tile/shrift serveri kerak emas.
+`/map` sahifasi (va "Hududlar" ichidagi kichik xarita) — [MapLibre GL JS](https://maplibre.org) (BSD-3, ochiq manbali
+WebGL xarita kutubxonasi) + [OpenFreeMap](https://openfreemap.org) vektor tile'lari (OpenStreetMap asosida; bepul,
+API kalit va so'rov limiti yo'q).
+
+- **Asos xarita** (panelda tanlanadi, brauzerda eslab qolinadi):
+  *Oddiy* — och fon, shaharlar va yo'llar; *Batafsil* — ko'chalar, binolar (maktab joyini topish uchun);
+  *Fonsiz* — faqat chegaralar. Qorong'i mavzuda fon ham to'q bo'ladi. Joy nomlari o'zbekcha lotinda
+  ("Toshkent", "Kattaqo'rg'on"), qo'shni davlatlar — "Qozog'iston", "Tojikiston"...
+- **Internet yo'q bo'lsa** (yoki tile serveri ochilmasa) xarita avtomatik fonsiz rejimga o'tadi —
+  chegaralar (`web/public/geo/*.json`: 14 viloyat, 199 tuman), ranglar, maktablar baribir ko'rinadi.
+- **Tile'larni o'z serveringizda saqlash** (ichki tarmoq yoki maxfiylik uchun): OpenFreeMap ochiq manbali, o'rnatsa
+  bo'ladi. Keyin `web/.env.production` ga `VITE_BASEMAP_URL=https://tiles.sizning-domen.uz/styles` yozib,
+  admin panelni qayta build qiling. Eslatma: standart holatda foydalanuvchi brauzeri `tiles.openfreemap.org`
+  ga murojaat qiladi (xaritaning qaysi qismi ko'rilayotgani shu serverga ma'lum bo'ladi; maktab ma'lumotlari yuborilmaydi).
 
 - **Qatlamlar:** tumanlar, maktablar, kompyuterlar — panelda yoqib-o'chiriladi (URL'da saqlanadi: `?layers=dsc`).
   Kompyuterlar yaqinlashganda (≈ shahar masshtabi) ko'rinadi — ekrandagi maktablarniki yuklanadi.
@@ -118,7 +131,8 @@ chegaralar `web/public/geo/*.json` da (14 viloyat, 199 tuman), tashqi tile/shrif
 API: `GET /api/geo/districts`, `GET /api/geo/schools`, `GET /api/geo/devices?school=1,2`,
 `PUT /api/geo/schools/{id}/location` (`{"latitude":..,"longitude":..}`, ikkalasi `null` — o'chirish). Hammasi doira bilan cheklanadi.
 
-Chegaralar: OCHA / HDX COD-AB Uzbekistan (CC BY-IGO), soddalashtirilgan. Bu ma'lumot tuman chegaralarini
+Chegaralar: OCHA / HDX COD-AB Uzbekistan (CC BY-IGO), soddalashtirilgan. Fon: © OpenStreetMap contributors (ODbL),
+OpenMapTiles, OpenFreeMap — manbalar xarita burchagida ko'rsatiladi (litsenziya talabi, olib tashlamang). Bu ma'lumot tuman chegaralarini
 rasmiy tasdiqlamaydi — faqat statistikani ko'rsatish uchun.
 
 ## Serverga o'rnatish

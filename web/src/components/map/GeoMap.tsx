@@ -11,6 +11,7 @@ import {
   ScaleControl,
   setWorkerUrl,
   type ExpressionSpecification,
+  type StyleSpecification,
 } from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAnalytics } from "../../api/analytics";
@@ -30,19 +31,30 @@ import {
 } from "../../api/geo";
 import type { Level } from "../../api/types";
 import { fmtNumber, fmtPercent, fmtUnit } from "../../lib/format";
+import { UZ_ATTRIBUTION } from "../../assets/uzRegions";
 import { geoIdFor } from "../charts/RegionMap";
 import { SeqLegend } from "../charts/Heatmap";
 import { seqBins } from "../charts/palette";
 import { STATUS_META } from "../Status";
+import { BG_LAYER, blankStyle, firstSymbolLayer, loadBasemap, useBasemap } from "./basemap";
 
 setWorkerUrl(workerUrl);
 
 /*
- * O'zbekiston xaritasi (MapLibre GL, WebGL). Tashqi xarita serveri, shrift yoki tayl ishlatilmaydi —
- * faqat admin panel bilan birga keladigan chegaralar (public/geo) va API ma'lumotlari.
+ * O'zbekiston xaritasi — MapLibre GL JS (BSD-3, ochiq manbali WebGL xarita kutubxonasi).
  *
- * Qatlamlar:   viloyatlar / tumanlar (tanlangan ko'rsatkich bo'yicha rang; 3D'da — balandlik ham),
- *              maktablar (kompyuterlarining hozirgi holati), kompyuterlar (yaqinlashtirilganda).
+ * Tuzilishi (pastdan yuqoriga):
+ *   1. Asos xarita — OpenFreeMap vektor tile'lari (ko'chalar, suvlar, aholi punktlari; ./basemap.ts).
+ *      Internet bo'lmasa — fonsiz rejim: oddiy fon + respublika konturi.
+ *   2. Viloyatlar / tumanlar — tanlangan ko'rsatkich bo'yicha rang (3D'da balandlik ham). Chegaralar
+ *      admin panel bilan birga keladi (public/geo, OCHA COD-AB) — OSM chegaralariga bog'liq emas.
+ *   3. Shahar va ko'cha nomlari (asos xaritadan) — rang qatlami ustida, o'qiladigan bo'lib qoladi.
+ *   4. Maktablar (kompyuterlarining hozirgi holati), kompyuterlar (yaqinlashtirilganda), nomlar.
+ *
+ * Mavzu yoki asos xarita almashsa, MapLibre uslubni to'liq almashtiradi va o'z qatlamlarimiz o'chib
+ * ketadi — shuning uchun "style.load" hodisasida ular qayta qo'shiladi (styleGen hisoblagichi), keyin
+ * barcha ma'lumot effektlari (layersGen'ga bog'langan) ularni qayta to'ldiradi.
+ *
  * Koordinatasi kiritilmagan maktab tuman markazi atrofida "taxminiy" (bo'sh doira) ko'rsatiladi.
  */
 
@@ -108,8 +120,26 @@ function readColors() {
     warning: v("--status-warning"),
     critical: v("--status-critical"),
     off: v("--state-off"),
+    inkVariant: v("--on-surface-variant"),
+    theme: (document.documentElement.dataset.theme === "dark" ? "dark" : "light") as "light" | "dark",
   };
 }
+
+/** O'zimiz qo'shadigan manbalar (uslub almashganda qayta qo'shiladi) */
+const SOURCES = ["country", "regions", "districts", "schools", "school-cols", "devices", "sel", "area-labels"] as const;
+const EMPTY = { type: "FeatureCollection", features: [] } as const;
+
+/** GeoJSON manbasini yangilash; uslub almashayotgan paytda manba bo'lmasa — jim o'tkazib yuboramiz */
+function setData(map: MapLibre, id: (typeof SOURCES)[number], data: unknown) {
+  (map.getSource(id) as GeoJSONSource | undefined)?.setData(data as never);
+}
+function setPaint(map: MapLibre, layer: string, prop: string, value: unknown) {
+  if (map.getLayer(layer)) map.setPaintProperty(layer, prop as never, value as never);
+}
+
+/** Matnli qatlamlar uchun shriftlar (OpenFreeMap glyph serverida bor) */
+const FONT = ["Noto Sans Regular"];
+const FONT_BOLD = ["Noto Sans Bold"];
 
 const UZ_BOUNDS: BBox = [55.9, 37.1, 73.2, 45.6];
 const AREA_H = { region: 90_000, district: 28_000 }; // 3D balandligi (m), eng katta qiymat uchun
@@ -203,6 +233,158 @@ interface Label {
   kind: "area" | "school";
 }
 
+/**
+ * O'z manbalarimiz va qatlamlarimizni uslubga qo'shadi. Asos xarita bo'lsa, rang va chiziq qatlamlari
+ * uning birinchi matnli qatlamidan OLDIN qo'yiladi — shahar/ko'cha nomlari ranglar ustida o'qiladi.
+ * Maktablar, kompyuterlar va hudud nomlari — eng yuqorida.
+ */
+function installLayers(map: MapLibre, geo: GeoBoundaries, c: Colors, opts: { base: boolean; before?: string }) {
+  const before = opts.base ? opts.before : undefined;
+  map.addSource("country", { type: "geojson", data: geo.country as never });
+  map.addSource("regions", { type: "geojson", data: geo.regions as never, promoteId: "id" });
+  map.addSource("districts", { type: "geojson", data: geo.districts as never, promoteId: "id" });
+  map.addSource("schools", { type: "geojson", data: EMPTY as never, promoteId: "sid" });
+  map.addSource("school-cols", { type: "geojson", data: EMPTY as never });
+  map.addSource("devices", { type: "geojson", data: EMPTY as never });
+  map.addSource("sel", { type: "geojson", data: EMPTY as never });
+  map.addSource("area-labels", { type: "geojson", data: EMPTY as never });
+
+  const dim = ["boolean", ["feature-state", "out"], false] as ExpressionSpecification;
+  const hover = ["boolean", ["feature-state", "hover"], false] as ExpressionSpecification;
+  // Rang shaffofligi: asos xarita ustida — yaqinlashgan sari kamayadi (ko'chalar va binolar ko'rinsin)
+  const opacity = (
+    opts.base
+      ? ["interpolate", ["linear"], ["zoom"], 5, ["case", dim, 0.25, hover, 0.92, 0.78], 10, ["case", dim, 0.15, hover, 0.7, 0.55], 13, ["case", dim, 0.04, 0.16]]
+      : ["interpolate", ["linear"], ["zoom"], 10, ["case", dim, 0.35, hover, 1, 0.92], 14, ["case", dim, 0.12, 0.28]]
+  ) as ExpressionSpecification;
+
+  if (!opts.base) map.addLayer({ id: "country-fill", type: "fill", source: "country", paint: { "fill-color": c.land } });
+  for (const src of ["regions", "districts"] as const) {
+    map.addLayer({ id: `${src}-fill`, type: "fill", source: src, layout: { visibility: "none" }, paint: { "fill-color": c.noData, "fill-opacity": opacity } }, before);
+    map.addLayer(
+      {
+        id: `${src}-ext`,
+        type: "fill-extrusion",
+        source: src,
+        layout: { visibility: "none" },
+        paint: {
+          "fill-extrusion-color": c.noData,
+          "fill-extrusion-height": ["coalesce", ["feature-state", "h"], 0] as ExpressionSpecification,
+          "fill-extrusion-opacity": opts.base ? 0.85 : 0.92,
+          "fill-extrusion-vertical-gradient": true,
+        },
+      },
+      before,
+    );
+  }
+  map.addLayer(
+    {
+      id: "districts-line",
+      type: "line",
+      source: "districts",
+      layout: { visibility: "none" },
+      paint: { "line-color": c.lineStrong, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.3, 9, 1] as ExpressionSpecification, "line-opacity": 0.55 },
+    },
+    before,
+  );
+  map.addLayer(
+    { id: "regions-line", type: "line", source: "regions", paint: { "line-color": c.lineStrong, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.8, 9, 2] as ExpressionSpecification } },
+    before,
+  );
+  map.addLayer({ id: "country-line", type: "line", source: "country", paint: { "line-color": c.ink, "line-width": 1.6, "line-opacity": 0.7 } }, before);
+  map.addLayer({ id: "hl-line", type: "line", source: "districts", filter: ["==", ["get", "id"], ""], paint: { "line-color": c.ink, "line-width": 2.5 } }, before);
+  map.addLayer(
+    { id: "hl-region", type: "line", source: "regions", filter: ["==", ["get", "id"], ""], paint: { "line-color": c.ink, "line-width": 1.6, "line-opacity": 0.6 } },
+    before,
+  );
+  // 3D maktab ustunlari (2D'da — doira, pastda)
+  map.addLayer(
+    {
+      id: "school-cols",
+      type: "fill-extrusion",
+      source: "school-cols",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-extrusion-color": ["get", "color"] as ExpressionSpecification,
+        "fill-extrusion-base": ["get", "base"] as ExpressionSpecification,
+        "fill-extrusion-height": ["get", "h"] as ExpressionSpecification,
+        "fill-extrusion-opacity": 1,
+      },
+    },
+    before,
+  );
+
+  // ---- eng yuqori qatlamlar (asos xarita nomlari ustida)
+  map.addLayer({
+    id: "schools",
+    type: "circle",
+    source: "schools",
+    layout: { visibility: "none" },
+    paint: {
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, ["+", 1.6, ["*", 0.12, ["sqrt", ["get", "n"]]]], 9, ["+", 4.5, ["*", 0.6, ["sqrt", ["get", "n"]]]], 14, ["+", 7, ["*", 1.2, ["sqrt", ["get", "n"]]]]] as ExpressionSpecification,
+      "circle-color": ["get", "color"] as ExpressionSpecification,
+      "circle-opacity": ["case", ["==", ["get", "ap"], 1], 0.15, 0.95] as ExpressionSpecification,
+      "circle-stroke-color": ["case", ["==", ["get", "ap"], 1], ["get", "color"], c.land] as ExpressionSpecification,
+      "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 5, 0.5, 10, 1.5] as ExpressionSpecification,
+    },
+  });
+  map.addLayer({
+    id: "devices",
+    type: "circle",
+    source: "devices",
+    layout: { visibility: "none" },
+    minzoom: 12,
+    paint: {
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 2, 15, 5, 18, 9] as ExpressionSpecification,
+      "circle-color": ["get", "color"] as ExpressionSpecification,
+      "circle-stroke-color": ["case", ["==", ["get", "broken"], 1], c.critical, c.land] as ExpressionSpecification,
+      "circle-stroke-width": ["case", ["==", ["get", "broken"], 1], 2, 1] as ExpressionSpecification,
+    },
+  });
+  map.addLayer({
+    id: "sel",
+    type: "circle",
+    source: "sel",
+    paint: { "circle-radius": 14, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": c.primary, "circle-stroke-width": 3 },
+  });
+
+  // Matnlar — faqat asos xarita bilan (shriftlar uning serveridan). Fonsiz rejimda HTML nomlar ishlatiladi.
+  if (!opts.base) return;
+  map.addLayer({
+    id: "school-labels",
+    type: "symbol",
+    source: "schools",
+    minzoom: 12.5,
+    layout: {
+      visibility: "none",
+      "text-field": ["get", "name"] as ExpressionSpecification,
+      "text-font": FONT,
+      "text-size": 11.5,
+      "text-anchor": "top",
+      "text-offset": [0, 1.1],
+      "text-max-width": 10,
+      "symbol-sort-key": ["-", 0, ["get", "n"]] as ExpressionSpecification, // kompyuteri ko'p maktab nomi birinchi
+    },
+    paint: { "text-color": c.inkVariant, "text-halo-color": c.land, "text-halo-width": 1.4 },
+  });
+  map.addLayer({
+    id: "area-labels",
+    type: "symbol",
+    source: "area-labels",
+    layout: {
+      // Nom (kichikroq) va qiymat (qalin) — ikki qatorda
+      "text-field": ["format", ["get", "t"], { "font-scale": 0.85 }, ["case", ["==", ["get", "v"], ""], "", ["concat", "\n", ["get", "v"]]], { "text-font": ["literal", FONT_BOLD] }] as ExpressionSpecification,
+      "text-font": FONT,
+      "text-size": 14,
+      "text-line-height": 1.15,
+      "text-max-width": 9,
+      "text-padding": 3,
+      "symbol-sort-key": ["get", "k"] as ExpressionSpecification, // katta hudud nomi birinchi joylashadi
+    },
+    paint: { "text-color": c.ink, "text-halo-color": c.land, "text-halo-width": 1.6 },
+  });
+}
+
 export default function GeoMap(props: GeoMapProps) {
   const { focus, metric, from, to, layers, mode, embedded, onSelect, picking, reloadKey = 0, onInfo, selected, padLeft = 0 } = props;
   const box = useRef<HTMLDivElement>(null);
@@ -217,8 +399,16 @@ export default function GeoMap(props: GeoMapProps) {
   const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode } | null>(null);
   const [zoom, setZoom] = useState(5);
   const [viewTick, setViewTick] = useState(0);
-  const [boxWidth, setBoxWidth] = useState(0); // konteyner kengligi o'zgarsa — fokusga qayta moslaymiz // yaqinlashtirilganda: ko'rinadigan maktablar nomi uchun
+  const [boxWidth, setBoxWidth] = useState(0); // konteyner kengligi o'zgarsa — fokusga qayta moslaymiz
   const [colors, setColors] = useState<Colors>(readColors);
+  const [basemap] = useBasemap();
+  /** Hozir qo'llangan uslub: asos xarita bormi va rang qatlamlari qaysi qatlamdan oldin turadi */
+  const styleRef = useRef<{ base: boolean; before?: string; loading: boolean }>({ base: false, loading: true });
+  const [baseState, setBaseState] = useState<"ok" | "none" | "offline" | "loading">("loading");
+  /** "style.load" hisoblagichi va o'z qatlamlarimiz qo'shilgan uslub raqami (teng bo'lsa — tayyor) */
+  const [styleGen, setStyleGen] = useState(0);
+  const [layersGen, setLayersGen] = useState(0);
+  const useSymbols = baseState === "ok"; // matnlar MapLibre'da (shriftlar asos xarita serveridan); aks holda — HTML
 
   const areaLevel: "region" | "district" = layers.districts || focus.level !== "republic" ? "district" : "region";
   const focusScope = focus.level === "republic" ? {} : { level: focus.level, id: focus.id };
@@ -330,7 +520,7 @@ export default function GeoMap(props: GeoMapProps) {
     if (!box.current) return;
     const map = new MapLibre({
       container: box.current,
-      style: { version: 8, sources: {}, layers: [{ id: "bg", type: "background", paint: { "background-color": readColors().bg } }] },
+      style: blankStyle(readColors().bg), // asos xarita keyin (pastdagi effekt) yuklanadi
       bounds: geomBox(UZ_BOUNDS),
       fitBoundsOptions: { padding: 24 },
       // keng chegara: tor/baland ekranda (telefon) ham butun respublika sig'adigan masshtab bo'lsin
@@ -361,7 +551,17 @@ export default function GeoMap(props: GeoMapProps) {
     map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
     map.addControl(new FullscreenControl({ container: box.current.parentElement ?? undefined }), "top-right");
     map.addControl(new ScaleControl({ unit: "metric" }), "bottom-right");
+    // Manbalar: chegaralar (OCHA) + asos xarita manbalari (OpenFreeMap / OpenMapTiles / OSM — uslubdan avtomatik)
+    map.addControl(new AttributionControl({ compact: true, customAttribution: UZ_ATTRIBUTION }), "bottom-right");
     map.on("load", () => setReady(true));
+    map.on("style.load", () => {
+      styleRef.current.loading = false;
+      setStyleGen((g) => g + 1);
+    });
+    // Ba'zi uslublarda (masalan, "fiord") belgi rasmi yetishmaydi — bo'sh rasm qo'yamiz, ogohlantirish chiqmasin
+    map.on("styleimagemissing", (e) => {
+      if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) });
+    });
     map.on("moveend", () => {
       const z = map.getZoom();
       setZoom(z);
@@ -386,129 +586,64 @@ export default function GeoMap(props: GeoMapProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Chegaralar manbalari va qatlamlari — bir marta
-  const [layersReady, setLayersReady] = useState(false);
+  // ---------------------------------------------------------------- asos xarita (OpenFreeMap)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready || !geo || layersReady) return;
-    const c = readColors();
-    map.addControl(new AttributionControl({ compact: true, customAttribution: geo.attribution }), "bottom-right");
-    map.addSource("country", { type: "geojson", data: geo.country as never });
-    map.addSource("regions", { type: "geojson", data: geo.regions as never, promoteId: "id" });
-    map.addSource("districts", { type: "geojson", data: geo.districts as never, promoteId: "id" });
-    const empty = { type: "FeatureCollection", features: [] } as never;
-    map.addSource("schools", { type: "geojson", data: empty, promoteId: "sid" });
-    map.addSource("school-cols", { type: "geojson", data: empty });
-    map.addSource("devices", { type: "geojson", data: empty });
-    map.addSource("sel", { type: "geojson", data: empty });
+    if (!map || !ready) return;
+    let alive = true;
+    const apply = (style: StyleSpecification | null, state: "ok" | "none" | "offline") => {
+      if (!alive) return;
+      const base = style !== null;
+      // Fonsiz → fonsiz: uslubni qayta yuklash shart emas (masalan, birinchi ochilishda)
+      if (!base && !styleRef.current.base && map.getLayer(BG_LAYER)) {
+        setBaseState(state);
+        return;
+      }
+      styleRef.current = { base, before: firstSymbolLayer(style), loading: true };
+      setLayersGen(0);
+      setBaseState(state);
+      map.setStyle(style ?? blankStyle(readColors().bg), { diff: false });
+    };
+    setBaseState(basemap === "none" ? "none" : "loading");
+    loadBasemap(basemap, colors.theme).then(
+      (style) => apply(style, style ? "ok" : "none"),
+      () => apply(null, "offline"), // tile serveri ochilmadi — fonsiz davom etamiz
+    );
+    return () => {
+      alive = false;
+    };
+  }, [ready, basemap, colors.theme]);
 
-    const dim = ["boolean", ["feature-state", "out"], false] as ExpressionSpecification;
-    const hover = ["boolean", ["feature-state", "hover"], false] as ExpressionSpecification;
-
-    map.addLayer({ id: "country-fill", type: "fill", source: "country", paint: { "fill-color": c.land } });
-    for (const src of ["regions", "districts"] as const) {
-      map.addLayer({
-        id: `${src}-fill`,
-        type: "fill",
-        source: src,
-        layout: { visibility: "none" },
-        paint: {
-          "fill-color": c.noData,
-          // yaqinlashganda (maktab va kompyuterlar ko'rinadigan masshtab) rang xiralashadi
-          "fill-opacity": ["interpolate", ["linear"], ["zoom"], 10, ["case", dim, 0.35, hover, 1, 0.92], 14, ["case", dim, 0.12, 0.28]] as ExpressionSpecification,
-        },
-      });
-      map.addLayer({
-        id: `${src}-ext`,
-        type: "fill-extrusion",
-        source: src,
-        layout: { visibility: "none" },
-        paint: {
-          "fill-extrusion-color": c.noData,
-          "fill-extrusion-height": ["coalesce", ["feature-state", "h"], 0] as ExpressionSpecification,
-          "fill-extrusion-opacity": 0.92,
-          "fill-extrusion-vertical-gradient": true,
-        },
-      });
-    }
-    map.addLayer({
-      id: "districts-line",
-      type: "line",
-      source: "districts",
-      layout: { visibility: "none" },
-      paint: { "line-color": c.lineStrong, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.3, 9, 1] as ExpressionSpecification, "line-opacity": 0.55 },
-    });
-    map.addLayer({
-      id: "regions-line",
-      type: "line",
-      source: "regions",
-      paint: { "line-color": c.lineStrong, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.8, 9, 2] as ExpressionSpecification },
-    });
-    map.addLayer({ id: "country-line", type: "line", source: "country", paint: { "line-color": c.ink, "line-width": 1.6, "line-opacity": 0.7 } });
-    map.addLayer({ id: "hl-line", type: "line", source: "districts", filter: ["==", ["get", "id"], ""], paint: { "line-color": c.ink, "line-width": 2.5 } });
-    map.addLayer({ id: "hl-region", type: "line", source: "regions", filter: ["==", ["get", "id"], ""], paint: { "line-color": c.ink, "line-width": 1.6, "line-opacity": 0.6 } });
-
-    // Maktablar (2D — doira, 3D — ustun)
-    map.addLayer({
-      id: "school-cols",
-      type: "fill-extrusion",
-      source: "school-cols",
-      layout: { visibility: "none" },
-      paint: {
-        "fill-extrusion-color": ["get", "color"] as ExpressionSpecification,
-        "fill-extrusion-base": ["get", "base"] as ExpressionSpecification,
-        "fill-extrusion-height": ["get", "h"] as ExpressionSpecification,
-        "fill-extrusion-opacity": 1,
-      },
-    });
-    map.addLayer({
-      id: "schools",
-      type: "circle",
-      source: "schools",
-      layout: { visibility: "none" },
-      paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, ["+", 1.6, ["*", 0.12, ["sqrt", ["get", "n"]]]], 9, ["+", 4.5, ["*", 0.6, ["sqrt", ["get", "n"]]]], 14, ["+", 7, ["*", 1.2, ["sqrt", ["get", "n"]]]]] as ExpressionSpecification,
-        "circle-color": ["get", "color"] as ExpressionSpecification,
-        "circle-opacity": ["case", ["==", ["get", "ap"], 1], 0.15, 0.95] as ExpressionSpecification,
-        "circle-stroke-color": ["case", ["==", ["get", "ap"], 1], ["get", "color"], c.land] as ExpressionSpecification,
-        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 5, 0.5, 10, 1.5] as ExpressionSpecification,
-      },
-    });
-    map.addLayer({
-      id: "devices",
-      type: "circle",
-      source: "devices",
-      layout: { visibility: "none" },
-      minzoom: 12,
-      paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 2, 15, 5, 18, 9] as ExpressionSpecification,
-        "circle-color": ["get", "color"] as ExpressionSpecification,
-        "circle-stroke-color": ["case", ["==", ["get", "broken"], 1], c.critical, c.land] as ExpressionSpecification,
-        "circle-stroke-width": ["case", ["==", ["get", "broken"], 1], 2, 1] as ExpressionSpecification,
-      },
-    });
-    map.addLayer({
-      id: "sel",
-      type: "circle",
-      source: "sel",
-      paint: { "circle-radius": 14, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": c.primary, "circle-stroke-width": 3 },
-    });
-    setLayersReady(true);
-  }, [ready, geo, layersReady]);
+  // O'z qatlamlarimiz — har yangi uslub yuklanganda (styleGen) qayta qo'shiladi
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !geo || !styleGen || styleRef.current.loading || map.getSource("regions")) return;
+    installLayers(map, geo, readColors(), styleRef.current);
+    setLayersGen(styleGen);
+  }, [styleGen, geo]);
+  const layersReady = layersGen > 0;
 
   // ---------------------------------------------------------------- ranglar va qiymatlar
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !layersReady) return;
+    // Uslub almashayotgan payt (setStyle chaqirilgan, qatlamlar hali qayta qo'shilmagan) — kutamiz
+    if (!map.getSource("regions") || !map.getSource("districts")) return;
     const c = colors;
-    map.setPaintProperty("bg", "background-color", c.bg);
-    map.setPaintProperty("country-fill", "fill-color", c.land);
-    map.setPaintProperty("country-line", "line-color", c.ink);
-    map.setPaintProperty("regions-line", "line-color", c.lineStrong);
-    map.setPaintProperty("districts-line", "line-color", c.lineStrong);
-    map.setPaintProperty("hl-line", "line-color", c.ink);
-    map.setPaintProperty("hl-region", "line-color", c.ink);
-    map.setPaintProperty("sel", "circle-stroke-color", c.primary);
+    if (!styleRef.current.base) {
+      setPaint(map, BG_LAYER, "background-color", c.bg);
+      setPaint(map, "country-fill", "fill-color", c.land);
+    }
+    setPaint(map, "country-line", "line-color", c.ink);
+    setPaint(map, "regions-line", "line-color", c.lineStrong);
+    setPaint(map, "districts-line", "line-color", c.lineStrong);
+    setPaint(map, "hl-line", "line-color", c.ink);
+    setPaint(map, "hl-region", "line-color", c.ink);
+    setPaint(map, "sel", "circle-stroke-color", c.primary);
+    for (const l of ["area-labels", "school-labels"]) {
+      setPaint(map, l, "text-color", l === "area-labels" ? c.ink : c.inkVariant);
+      setPaint(map, l, "text-halo-color", c.land);
+    }
 
     const { edges } = seqBins(scale.min, scale.max);
     const color = [
@@ -518,8 +653,8 @@ export default function GeoMap(props: GeoMapProps) {
       c.noData,
     ] as ExpressionSpecification;
     for (const src of ["regions", "districts"] as const) {
-      map.setPaintProperty(`${src}-fill`, "fill-color", color);
-      map.setPaintProperty(`${src}-ext`, "fill-extrusion-color", color);
+      setPaint(map, `${src}-fill`, "fill-color", color);
+      setPaint(map, `${src}-ext`, "fill-extrusion-color", color);
       map.removeFeatureState({ source: src });
     }
     const src = areaLevel === "region" ? "regions" : "districts";
@@ -529,13 +664,13 @@ export default function GeoMap(props: GeoMapProps) {
       const v = areaValues.get(id)?.value ?? null;
       map.setFeatureState({ source: src, id }, { v: v ?? undefined, out: !inFocus(id), h: areaHeights.get(id) ?? 300 });
     }
-  }, [layersReady, colors, areaValues, scale, areaLevel, inFocus, geo, areaHeights]);
+  }, [layersGen, colors, areaValues, scale, areaLevel, inFocus, geo, areaHeights]);
 
   // Qatlamlar ko'rinishi va 2D/3D
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !layersReady) return;
-    const vis = (id: string, on: boolean) => map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+    const vis = (id: string, on: boolean) => map.getLayer(id) && map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
     const is3d = mode === "3d";
     vis("regions-fill", areaLevel === "region" && !is3d);
     vis("regions-ext", areaLevel === "region" && is3d);
@@ -543,9 +678,10 @@ export default function GeoMap(props: GeoMapProps) {
     vis("districts-ext", areaLevel === "district" && is3d);
     vis("districts-line", areaLevel === "district" || zoom >= 7);
     vis("schools", layers.schools && !is3d);
+    vis("school-labels", layers.schools);
     vis("school-cols", layers.schools && is3d);
     vis("devices", layers.devices);
-  }, [layersReady, mode, areaLevel, layers.schools, layers.devices, zoom]);
+  }, [layersGen, mode, areaLevel, layers.schools, layers.devices, zoom]);
 
   // 2D <-> 3D: faqat rejim o'zgarganda kamerani egamiz (boshqa animatsiyalarni to'xtatib qo'ymaslik uchun)
   const prevMode = useRef(mode);
@@ -564,10 +700,10 @@ export default function GeoMap(props: GeoMapProps) {
     const colorOf: Record<SchoolState, string> = { good: c.good, warning: c.warning, critical: c.critical, none: c.off };
     const pts = placed.placed.map((p) => ({
       type: "Feature",
-      properties: { sid: p.school.id, n: p.school.devices, ap: p.approx ? 1 : 0, color: colorOf[schoolState(p.school)] },
+      properties: { sid: p.school.id, name: p.school.name, n: p.school.devices, ap: p.approx ? 1 : 0, color: colorOf[schoolState(p.school)] },
       geometry: { type: "Point", coordinates: [p.lng, p.lat] },
     }));
-    (map.getSource("schools") as GeoJSONSource).setData({ type: "FeatureCollection", features: pts } as never);
+    setData(map, "schools", { type: "FeatureCollection", features: pts });
     // 3D: maktab ustuni o'z hududi "platosi" ustidan boshlanadi (aks holda baland hudud ichida yo'qoladi)
     const baseOf = (p: Placed) => {
       const g = match?.toGeo.get(p.school.district_id);
@@ -582,8 +718,8 @@ export default function GeoMap(props: GeoMapProps) {
         geometry: { type: "Polygon", coordinates: squareAround(p.lng, p.lat, 0.003) },
       };
     });
-    (map.getSource("school-cols") as GeoJSONSource).setData({ type: "FeatureCollection", features: cols } as never);
-  }, [layersReady, placed, colors, areaHeights, areaLevel, match, districtsById]);
+    setData(map, "school-cols", { type: "FeatureCollection", features: cols });
+  }, [layersGen, placed, colors, areaHeights, areaLevel, match, districtsById]);
 
   // Kompyuterlar: yaqinlashtirilganda ko'rinadigan maktablar uchun yuklanadi
   useEffect(() => {
@@ -635,8 +771,8 @@ export default function GeoMap(props: GeoMapProps) {
         });
       });
     });
-    (map.getSource("devices") as GeoJSONSource).setData({ type: "FeatureCollection", features: feats } as never);
-  }, [layersReady, devices, schoolById, colors]);
+    setData(map, "devices", { type: "FeatureCollection", features: feats });
+  }, [layersGen, devices, schoolById, colors]);
 
   // Tanlangan maktab halqasi
   useEffect(() => {
@@ -644,13 +780,14 @@ export default function GeoMap(props: GeoMapProps) {
     if (!map || !layersReady) return;
     const sid = selected?.kind === "school" ? selected.school.id : selected?.kind === "device" ? selected.device.school_id : null;
     const p = sid !== null ? schoolById.get(sid) : undefined;
-    (map.getSource("sel") as GeoJSONSource).setData({
+    setData(map, "sel", {
       type: "FeatureCollection",
       features: p ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [p.lng, p.lat] } }] : [],
-    } as never);
+    });
+    if (!map.getLayer("hl-line") || !map.getLayer("hl-region")) return;
     map.setFilter("hl-line", ["==", ["get", "id"], selected?.kind === "district" ? (match?.toGeo.get(selected.id) ?? "") : (focusDistrictGeo ?? "")]);
     map.setFilter("hl-region", ["==", ["get", "id"], focusRegionGeo ?? ""]);
-  }, [layersReady, selected, schoolById, match, focusDistrictGeo, focusRegionGeo]);
+  }, [layersGen, selected, schoolById, match, focusDistrictGeo, focusRegionGeo]);
 
   // Maktab tanlansa — unga yaqinlashamiz (kompyuterlari ko'rinadigan darajagacha)
   const selSchool = selected?.kind === "school" ? selected.school.id : null;
@@ -664,9 +801,14 @@ export default function GeoMap(props: GeoMapProps) {
 
   // ---------------------------------------------------------------- fokusga uchish
   const focusKey = `${focus.level}:${focus.id ?? ""}:${focusRegionGeo ?? ""}:${focusDistrictGeo ?? ""}`;
+  const fittedKey = useRef("");
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !layersReady) return;
+    // Faqat fokus, panel yoki o'lcham o'zgarganda; mavzu/fon almashishi kamerani qayta joylamaydi
+    const key = `${focusKey}|${padLeft}|${schoolById.size > 0}|${boxWidth}`;
+    if (fittedKey.current === key) return;
+    fittedKey.current = key;
     let b: BBox = UZ_BOUNDS;
     if (focus.level === "district" && focusDistrictGeo) b = districtsById.get(focusDistrictGeo)?.bbox ?? b;
     else if ((focus.level === "region" || focus.level === "district") && focusRegionGeo) b = regionsById.get(focusRegionGeo)?.bbox ?? b;
@@ -693,18 +835,19 @@ export default function GeoMap(props: GeoMapProps) {
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !layersReady) return;
+    if (!map || !ready) return;
     let hovered: { source: string; id: string } | null = null;
     const pick = (e: MapMouseEvent): MapGeoJSONFeature | undefined => {
       const h = handlers.current;
       const ids = ["devices", "schools", "school-cols", h.areaLevel === "region" ? "regions-fill" : "districts-fill", h.areaLevel === "region" ? "regions-ext" : "districts-ext"].filter(
-        (l) => map.getLayoutProperty(l, "visibility") !== "none",
+        (l) => map.getLayer(l) && map.getLayoutProperty(l, "visibility") !== "none",
       );
+      if (!ids.length) return undefined;
       return map.queryRenderedFeatures(e.point, { layers: ids })[0];
     };
     const setHover = (f?: MapGeoJSONFeature) => {
       const next = f && (f.source === "regions" || f.source === "districts") ? { source: f.source, id: String(f.id) } : null;
-      if (hovered && (!next || hovered.id !== next.id)) map.setFeatureState(hovered, { hover: false });
+      if (hovered && (!next || hovered.id !== next.id) && map.getSource(hovered.source)) map.setFeatureState(hovered, { hover: false });
       if (next) map.setFeatureState(next, { hover: true });
       hovered = next;
     };
@@ -800,7 +943,7 @@ export default function GeoMap(props: GeoMapProps) {
       map.off("mouseout", onLeave);
       map.off("click", onClick);
     };
-  }, [layersReady]);
+  }, [ready]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -808,7 +951,8 @@ export default function GeoMap(props: GeoMapProps) {
   }, [picking]);
 
   // ---------------------------------------------------------------- nomlar (bir-birini bosmaydi)
-  const labels = useMemo<Label[]>(() => {
+  /** Hudud nomlari va qiymatlari */
+  const areaLabels = useMemo<Label[]>(() => {
     if (!geo) return [];
     const out: Label[] = [];
     if (areaLevel === "region") {
@@ -828,6 +972,27 @@ export default function GeoMap(props: GeoMapProps) {
         out.push({ key: "d" + p.id, lng: p.lx, lat: p.ly, title: shortName(v?.name ?? p.name), value: v?.value != null ? fmtUnit(v.value, metric.unit) : undefined, prio: area, kind: "area" });
       }
     }
+    return out.sort((a, b) => b.prio - a.prio);
+  }, [geo, areaLevel, areaValues, metric.unit, inFocus, focusRegionGeo, focusDistrictGeo, zoom]);
+
+  // MapLibre matn qatlami uchun — to'qnashuvni (bir-birini bosishni) MapLibre o'zi hal qiladi
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersGen) return;
+    setData(map, "area-labels", {
+      type: "FeatureCollection",
+      features: areaLabels.map((l, i) => ({
+        type: "Feature",
+        properties: { t: l.title, v: l.value ?? "", k: i },
+        geometry: { type: "Point", coordinates: [l.lng, l.lat] },
+      })),
+    });
+  }, [layersGen, areaLabels]);
+
+  /** HTML nomlar (fonsiz rejim — shriftlar serveri yo'q): hududlar + yaqinda maktablar */
+  const labels = useMemo<Label[]>(() => {
+    if (useSymbols) return [];
+    const out = [...areaLabels];
     const map = mapRef.current;
     if (zoom >= 12.5 && placed && map) {
       const b = map.getBounds();
@@ -840,13 +1005,14 @@ export default function GeoMap(props: GeoMapProps) {
     }
     return out.sort((a, b) => b.prio - a.prio);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geo, areaLevel, areaValues, metric.unit, inFocus, focusRegionGeo, focusDistrictGeo, zoom, placed, viewTick]);
+  }, [useSymbols, areaLabels, zoom, placed, viewTick]);
 
   useEffect(() => {
     const map = mapRef.current;
     const host = labelsBox.current;
-    if (!map || !layersReady || !host) return;
+    if (!host) return;
     host.replaceChildren();
+    if (!map || !layersReady || !labels.length) return;
     const els = labels.map((l) => {
       const el = document.createElement("div");
       el.className = `mlabel mlabel--${l.kind}`;
@@ -931,6 +1097,7 @@ export default function GeoMap(props: GeoMapProps) {
             </span>
           </div>
         )}
+        {baseState === "offline" && <div className="muted small geomap__legend-note">Fon xaritasi yuklanmadi (internet yo'q) — faqat chegaralar</div>}
         {layers.devices && (
           <div className="geomap__legend-items">
             <span className="muted small">Kompyuterlar {zoom < 12 ? "(yaqinlashtiring)" : ""}:</span>

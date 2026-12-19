@@ -11,6 +11,7 @@ import { usePageMeta } from "../components/PageMeta";
 import { RangePicker } from "../components/RangePicker";
 import { STATUS_META, StatusBadge } from "../components/Status";
 import { Segmented, Stat, useToast } from "../components/ui";
+import { BASEMAP_OPTIONS, useBasemap } from "../components/map/basemap";
 import { useApi } from "../hooks/useApi";
 import { useReloadOnLive } from "../hooks/LiveStatus";
 import { useRange } from "../hooks/useRange";
@@ -103,6 +104,7 @@ export function MapPage() {
   }, [catalog]);
 
   const path = node.data?.path ?? [];
+  const [basemap, setBasemap] = useBasemap(); // brauzerda saqlanadi (URL'ga emas — shaxsiy afzallik)
   const toggleLayer = (code: string) => set({ layers: layerCodes.includes(code) ? layerCodes.replace(code, "") : layerCodes + code });
 
   return (
@@ -189,6 +191,11 @@ export function MapPage() {
                 { key: "3d", label: "3D hajmli", title: "Balandlik — tanlangan ko'rsatkich; o'ng tugma yoki Ctrl bilan suring — burish" },
               ]}
             />
+          </div>
+
+          <div className="field">
+            <span>Asos xarita</span>
+            <Segmented value={basemap} onChange={setBasemap} label="Asos xarita" options={BASEMAP_OPTIONS} />
           </div>
 
           {info && (info.approx > 0 || info.unmatched.length > 0 || info.hidden > 0) && (
