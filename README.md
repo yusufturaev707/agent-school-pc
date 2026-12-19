@@ -11,113 +11,145 @@ bir martalik kod kerak. Oyna sarlavhalari, klaviatura yoki ekran ma'lumotlari
 **yig'ilmaydi**. Faqat faol dastur nomi va vaqti yig'iladi.
 
 ```
-┌─────────────── Maktab kompyuteri ───────────────┐          ┌──────────────── Server ────────────────┐
-│ Guardian (LocalSystem/root, tarmoqsiz)          │          │                                        │
-│   watchdog · update · ACL himoya · Helper ishga │          │  EMQX (mTLS) ──► ingest worker ──► PG  │
-│        ▲ IPC (pipe/socket, ACL bilan)           │  MQTT    │                  │   (TimescaleDB)     │
-│ Collector (NT SERVICE\SchoolAgent / school-agent)├─────────►│                  ▼                     │
-│   inventar · power · bufer (bbolt) · MQTT       │  mTLS    │                Redis ◄── FastAPI ◄── React
-│        ▲ IPC                                    │          │           (online holat)  REST + WS    │
-│ Helper (foydalanuvchi sessiyasida)              │  HTTPS   │                                        │
-│   faol dastur + harakatsizlik                   ├─────────►│  enroll · update manifest · uninstall  │
-└─────────────────────────────────────────────────┘          └────────────────────────────────────────┘
+┌─────────────── Maktab kompyuteri ───────────────┐            ┌──────────────── Server (bitta domen) ────────────────┐
+│ Guardian (LocalSystem/root, tarmoqsiz)          │            │  nginx :443                                          │
+│   watchdog · update · ACL himoya · Helper ishga │            │   ├─ /              admin panel (React, statik)      │
+│        ▲ IPC (pipe/socket, ACL bilan)           │  WSS       │   ├─ /api/...       ─┐                               │
+│ Collector (NT SERVICE\SchoolAgent / school-agent)├──────────►│   ├─ /ws/agent      ─┼─► school-server (Go, :8080)   │
+│   inventar · power · bufer (bbolt) · WebSocket  │  HTTPS     │   └─ /ws/dashboard  ─┘     │            │            │
+│        ▲ IPC                                    ├──────────►│                    PostgreSQL+Timescale   Redis       │
+│ Helper (foydalanuvchi sessiyasida)              │            │                    (tarix, statistika)   (jonli holat)│
+│   faol dastur + harakatsizlik                   │            │                                                      │
+└─────────────────────────────────────────────────┘            └──────────────────────────────────────────────────────┘
 ```
+
+Agent serverga bitta doimiy **WebSocket (WSS)** ulanishi ochadi: heartbeat, hodisalar, inventar shu
+ulanish orqali ketadi, server esa `ack` va imzolangan buyruqlarni shu ulanish orqali yuboradi.
+MQTT broker yoki alohida worker yo'q: hamma narsani bitta Go binary bajaradi.
 
 ## Papkalar
 
-| Papka | Nima bor | Til |
-|---|---|---|
-| [`backend/`](backend) | REST API, WebSocket, MQTT ingestion worker, migratsiyalar | Python 3.12, FastAPI, asyncpg |
-| [`client/`](client) | Agent (Guardian, Collector, Helper) va installerlar | Go |
-| [`frontend/`](frontend) | Admin panel | React + TypeScript (Vite) |
-| [`docs/protocol.md`](docs/protocol.md) | Agent ↔ server protokoli (MQTT topic'lar, xabarlar, imzolar) | — |
+| Papka | Nima bor |
+|---|---|
+| [`cmd/server`](cmd/server) | `school-server`: REST API, WebSocket'lar, ingest (bitta binary) |
+| [`cmd/agent`](cmd/agent), [`cmd/guardian`](cmd/guardian) | Agent (Collector + Helper) va Guardian |
+| [`cmd/signtool`](cmd/signtool) | Update relizlarini Ed25519 bilan imzolash |
+| [`pkg/protocol`](pkg/protocol) | Agent ↔ server umumiy protokoli: xabarlar, ULID, imzolar |
+| [`internal/server`](internal/server) | Server paketlari (pastda) |
+| [`internal/agent`](internal/agent) | Agent paketlari |
+| [`migrations`](migrations) | goose migratsiyalari (binary ichiga joylanadi) |
+| [`web`](web) | Admin panel: React + TypeScript (Vite) |
+| [`installer`](installer) | Inno Setup (Windows), deb/rpm (nfpm), macOS pkg |
+| [`deploy`](deploy) | nginx, systemd, config namunasi, `update.sh` |
+| [`docs`](docs) | O'rnatish, build va protokol hujjatlari |
 
-## Bosqichlar (spec, 13-bo'lim) va ular qayerda
+Server paketlari:
 
-1. **DB sxema.** `backend/migrations/001_hierarchy.sql` ierarxiya, qurilmalar, hardware tarixi,
-   foydalanuvchilar va relizlarni saqlaydi. `002_timeseries.sql` TimescaleDB hypertable'lari, kunlik va
-   soatlik continuous aggregate'lar, siqish va saqlash muddatlaridan iborat.
-2. **Agent skeleti.** `client/internal/svcrun` xizmat hayot siklini boshqaradi (to'g'ri to'xtash 15 soniyada).
-   `logging` JSON log yozadi va rotatsiya qiladi, ERROR loglar serverga ketadi. `config` faylni `.bak`
-   nusxasidan tiklaydi. `guardian` watchdog vazifasini bajaradi.
-3. **Inventar, on/off va dasturlar.** `inventory` (WMI / sysfs / system_profiler), `power` (boot, shutdown,
-   sleep, crash) va `usage` + `helper` (faol oyna) shu ishni qiladi. Oflayn bufer `buffer` paketida
-   (bbolt, 200 MB / 30 kun). U to'lganda muhim hodisalar oxirgi bo'lib o'chadi.
-4. **MQTT.** `mqttc` paketi: mTLS, heartbeat, Last Will (`no_connection`), QoS 1. Hodisa buferdan faqat
-   server `ack` bergandan keyin o'chadi.
-5. **Backend.** `app/ingest/worker.py` hodisalarni 16 shard bo'yicha ketma-ket yozadi. `status.py`
-   online / offline / no_connection holatlarini kuzatadi. `app/routers/*` REST va WebSocket API'ni beradi.
-6. **Admin panel.** `frontend/` qismida ierarxik statistika, kompyuter kartochkasi (kunlik timeline, ish
-   vaqti, dasturlar, hardware, ogohlantirishlar), jonli holat va staged rollout boshqaruvi bor.
-7. **Installer va update.** `client/installer/` ichida Inno Setup, deb/rpm (nfpm) va macOS pkg bor.
-   `update` paketi Ed25519 imzo va SHA-256 tekshiradi, A/B versiyalarni boshqaradi. 10 daqiqalik health
-   check yoki 3 marta qulash bo'lsa rollback qiladi. CI: `.github/workflows/agent-release.yml`.
+| Paket | Vazifasi |
+|---|---|
+| `ws` | `/ws/agent` (har ulanish: o'qish + yozish goroutine'lari, ulanishlar menejeri) va `/ws/dashboard` |
+| `ingest` | hodisalarni paket qilib yozish (`COPY`, 1 s yoki 5000 ta), `ack` faqat DB'ga yozilgandan keyin |
+| `presence` | online / offline / no_connection: Redis TTL kalitlari, heartbeat pipeline, sweeper |
+| `commands` | buyruqlar navbati va Redis pub/sub (`commands:{device_id}`) |
+| `api` | REST API (`net/http` ServeMux) |
+| `store` | pgx pool, migratsiyalar; `store/queries/*.sql` dan sqlc generatsiya qilgan kod (`store/db`) |
+| `auth` | JWT, bcrypt, device token, Ed25519 imzolovchi, ierarxiya bo'yicha ruxsatlar |
+| `rollout`, `timeline` | staged rollout hisobi, kunlik on/off timeline |
+| `config` | YAML + `SCHOOL_*` environment sozlamalari |
 
-## Serverga o'rnatish (backend + admin panel)
+## Serverga o'rnatish
 
-Backend Debian / Ubuntu serverda to'g'ridan-to'g'ri ishlaydi: apt paketlari, systemd va nginx.
-To'liq qadamma-qadam qo'llanma: **[docs/deploy-debian.md](docs/deploy-debian.md)**.
-
-Kod serverga GitHub'dan olinadi (repozitoriy ochiq, kalit kerak emas):
-
-```bash
-sudo git clone https://github.com/yusufturaev707/agent-school-pc.git /opt/school-src
-```
+Debian / Ubuntu serverda to'g'ridan-to'g'ri (Docker'siz): **[docs/deploy-debian.md](docs/deploy-debian.md)**.
 
 Qisqacha:
 
+```bash
+sudo git clone https://github.com/yusufturaev707/agent-school-pc.git /opt/agent-school-pc
+# PostgreSQL + TimescaleDB, Redis, nginx, Go, Node.js o'rnatiladi (qo'llanmada)
+# /etc/school-server/config.yaml + command.key tayyorlanadi
+cd /opt/agent-school-pc && ./deploy/update.sh      # build + o'rnatish + restart (yangilashda ham shu)
+```
+
 | Komponent | Qanday ishlaydi |
 |---|---|
+| school-server | systemd: `deploy/school-server.service`, 127.0.0.1:8080. Har ishga tushishda migratsiyalar avtomatik |
 | PostgreSQL 16 + TimescaleDB | apt (`timescaledb-2-postgresql-16`) |
 | Redis | apt (`redis-server`) |
-| EMQX 5.8 | apt / `.deb`, konfiguratsiya `backend/emqx/` dan `/etc/emqx/` ga ko'chiriladi |
-| API | systemd: `backend/deploy/school-api.service` (uvicorn, 127.0.0.1:8000) |
-| Worker | systemd: `backend/deploy/school-worker.service` |
-| Admin panel | `npm run build` natijasi (`frontend/dist`) nginx orqali beriladi: `backend/deploy/nginx-school.conf` |
+| nginx | `deploy/nginx.conf`: bitta domen, 443-port, certbot bilan HTTPS |
+| Admin panel | `web/dist` → `/var/www/school-admin` (statik fayllar) |
 
-Migratsiyalar `school-api` har ishga tushganda avtomatik qo'llanadi. Kod yangilangach,
-`sudo systemctl restart school-api school-worker` buyrug'i yetarli.
-
-Python paketlari **uv** bilan boshqariladi. Ro'yxat `backend/pyproject.toml` da, aniq versiyalar
-`backend/uv.lock` da turadi (ikkalasi ham git'ga qo'shiladi).
+`school-server` buyruqlari:
 
 ```bash
-cd backend
-uv sync                      # .venv + hamma paketlar (testlar bilan)
-uv run pytest -q             # testlar
-uv run ruff check .          # lint
-uv add paket==1.2.3          # yangi paket qo'shish (uv.lock avtomatik yangilanadi)
+school-server serve   -config /etc/school-server/config.yaml   # server (systemd ishlatadi)
+school-server migrate -config ...                              # migratsiyalar
+school-server seed    -config ... -admin-password '...'        # viloyatlar + admin foydalanuvchi
+school-server keygen  -out command.key                         # buyruqlarni imzolash kaliti
+school-server version
 ```
+
+## Dasturlash (lokal)
+
+Kerak: Go (`go.mod` dagi versiya), Node.js 20+. Testlar uchun PostgreSQL + TimescaleDB va Redis.
+
+```bash
+go build ./...
+go vet ./...
+go test ./...                       # unit testlar
+
+# E2E testlar (haqiqiy agent klienti + server + DB + Redis). Alohida test bazasi ishlating:
+SCHOOL_TEST_DATABASE_URL=postgres://school:school@localhost:5432/school_test \
+SCHOOL_TEST_REDIS_URL=redis://localhost:6379/15 \
+go test ./internal/server/e2e/ -v
+
+# Serverni lokal ishga tushirish
+SCHOOL_JWT_SECRET=$(openssl rand -hex 32) SCHOOL_ENROLL_TOKEN=$(openssl rand -hex 24) \
+SCHOOL_DATABASE_URL=postgres://... SCHOOL_COMMAND_KEY_FILE=./command.key \
+go run ./cmd/server serve      # config fayli bo'lmasa, standart qiymatlar + environment
+
+# Admin panel (Vite dev server, /api va /ws ni :8080 ga proxy qiladi)
+cd web && npm ci && npm run dev
+```
+
+SQL so'rovlarini o'zgartirgandan keyin Go kodini qayta generatsiya qiling (`store/db` qo'lda tahrirlanmaydi):
+
+```bash
+make sqlc        # yoki: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
+```
+
+sqlc C kompilyatorini (cgo) talab qiladi. Windows'da gcc bo'lmasa, Docker orqali:
+`docker run --rm -v "$(pwd):/src" -w /src sqlc/sqlc:1.31.1 generate`.
+
+Yangi migratsiya: `migrations/0000N_nom.sql` (goose formati: `-- +goose Up` / `-- +goose Down`).
 
 ## Agent
 
-Build qilish, installer yasash va yangi versiya chiqarish bo'yicha qadamma-qadam qo'llanma:
-**[docs/build-client.md](docs/build-client.md)**.
+Build qilish, installer yasash va yangi versiya chiqarish: **[docs/build-client.md](docs/build-client.md)**.
 
 ```powershell
-cd client
-go test ./...
-.\build.ps1 -Version 1.0.0 -Installer -ApiUrl https://panel.example.uz -EnrollToken TOKEN   # Windows
+.\build.ps1 -Version 1.0.0 -Installer -ApiUrl https://monitoring.example.uz -EnrollToken TOKEN   # Windows
 ```
 
-Linux/macOS'da `make build VERSION=1.0.0 RELEASE_PUBKEY=$(cat release.pub)` ishlatiladi.
+Linux/macOS'da: `make agent VERSION=1.0.0 RELEASE_PUBKEY=$(cat release.pub)`.
 
 O'rnatmasdan sinab ko'rish uchun `SCHOOLAGENT_HOME` beriladi. Shunda hamma fayllar shu papkaga yoziladi:
 
 ```bash
-SCHOOLAGENT_HOME=./devhome go run ./cmd/agent enroll --server https://panel.example.uz --token <ENROLL_TOKEN>
+SCHOOLAGENT_HOME=./devhome go run ./cmd/agent enroll --server https://monitoring.example.uz --token <ENROLL_TOKEN>
 SCHOOLAGENT_HOME=./devhome go run ./cmd/agent service       # Ctrl+C bilan to'xtatiladi
 go run ./cmd/agent inventory                                 # bu kompyuter hardware'ini ko'rsatadi
 ```
+
+> **Windows 7 qo'llab-quvvatlanmaydi.** Go 1.21+ bilan yig'ilgan dasturlar Windows 7 / 8 / 8.1'da
+> ishga tushmaydi. Agent Windows 10 / 11, Linux va macOS uchun. Batafsil: build-client.md, 8-bo'lim.
 
 ## Production'ga chiqarish
 
 | Qadam | Qayerda |
 |---|---|
-| Server kalitlari (`ca.key`, `command.key`) | `scripts/gen_keys.py`. Ularni Vault/HSM'da saqlang |
-| Update imzolash kaliti | `go run ./cmd/signtool keygen`. Faqat CI secret'ida turadi, serverda **emas** |
-| EMQX | `backend/emqx/emqx.conf`. Tashqariga faqat 8883 (mTLS) ochiq; 1883 va dashboard faqat 127.0.0.1 da |
-| Windows installer | `client\build.ps1 -Version … -Installer -ApiUrl … -EnrollToken …` (ichida Inno Setup) |
+| Buyruqlarni imzolash kaliti (`command.key`) | `school-server keygen`. Faqat serverda (`/etc/school-server/`), shifrlangan zaxira nusxasi bilan |
+| Update imzolash kaliti (`release.key`) | `go run ./cmd/signtool keygen`. Faqat build kompyuterida / CI secret'ida, serverda **emas** |
+| Windows installer | `build.ps1 -Version … -Installer -ApiUrl … -EnrollToken …` (ichida Inno Setup) |
 | Ommaviy o'rnatish | `SchoolAgentSetup.exe /VERYSILENT /SCHOOLID=1205` (GPO / SCCM orqali) |
 | Linux | `sudo SCHOOL_AGENT_SERVER=… SCHOOL_AGENT_ENROLL_TOKEN=… SCHOOL_AGENT_SCHOOL_ID=… apt install ./school-agent.deb` |
 | macOS | `/Library/Application Support/SchoolAgent/enroll.env` faylini MDM orqali joylab, keyin `.pkg` o'rnatiladi |
@@ -135,21 +167,23 @@ go run ./cmd/agent inventory                                 # bu kompyuter hard
 ## Nima tekshirilgan, nima tekshirilmagan
 
 **Tekshirilgan:**
-* Backend unit testlari va ruff.
-* Go testlari (buffer, signing, inventory, power, usage, update, config).
-* Agent Windows, Linux va macOS uchun (amd64/arm64) kompilyatsiya bo'ladi.
-* Windows'da haqiqiy hardware inventari olindi.
-* Collector ishga tushib, 0,5 soniyada to'g'ri to'xtadi. Buzilgan config `.bak`dan tiklandi.
-* `signtool` imzosi Python (cryptography) tomonida mustaqil tekshirildi.
-* Admin panelning typecheck'i va build'i o'tdi. Sahifalar soxta ma'lumot bilan yorug' va qorong'i rejimda
-  chizilib, ko'z bilan tekshirildi.
+* `go build`, `go vet` (agent: Windows/Linux/macOS × amd64/arm64; server).
+* Unit testlar: protokol, bufer, imzolar, inventar, power, usage, update, config, auth, rollout, timeline.
+* E2E testlar haqiqiy PostgreSQL + TimescaleDB va Redis bilan: haqiqiy agent WebSocket klienti
+  ulanadi, hodisalar yoziladi va `ack` qilinadi, dublikatlar tashlanadi, imzolangan buyruq yetkaziladi,
+  to'g'ri o'chirish → `offline`, kutilmagan uzilish → `no_connection`, ikkinchi ulanish eskisini yopadi,
+  update manifesti, bir martalik uninstall kodi, ruxsatlar. Race detector bilan ham o'tadi.
+* Migratsiyalar haqiqiy TimescaleDB'da (hypertable'lar, continuous aggregate'lar).
+* Binary: `keygen`, `migrate`, `seed`, `serve`, login, health, zaif sozlamalarni rad etish.
+* Admin panel: typecheck va build.
 
 **Tekshirilmagan (muhit yo'q edi):**
-* Serverdagi to'liq stek: ingest worker, EMQX ACL, TimescaleDB aggregate'lari, systemd va nginx fayllari
-  (`docs/deploy-debian.md` bo'yicha birinchi o'rnatishda tekshiring).
-* Inno Setup kompilyatsiyasi.
-* Windows xizmati sifatida haqiqiy o'rnatish (SCM, DACL, recovery).
-* Linux paketlari va macOS pkg/notarizatsiya.
-* CI workflow.
+* Haqiqiy serverdagi nginx va systemd fayllari, certbot (`docs/deploy-debian.md` bo'yicha birinchi
+  o'rnatishda tekshiring).
+* Brauzer orqali `/ws/dashboard` (nginx ortida).
+* Down migratsiyalar.
+* Ko'p ming ulanish bilan yuklama testi.
+* Inno Setup kompilyatsiyasi, Windows xizmati sifatida haqiqiy o'rnatish (SCM, DACL, recovery).
+* Linux paketlari, macOS pkg/notarizatsiya, CI workflow.
 
 Pilot maktabda sinashdan oldin bularni alohida tekshiring.

@@ -1,0 +1,578 @@
+// Package e2e — uchidan-uchigacha test: haqiqiy agent klienti (wsclient + bufer) haqiqiy
+// server komponentlariga (REST, /ws/agent, /ws/dashboard, batch writer, presence) ulanadi.
+//
+// PostgreSQL/TimescaleDB va Redis kerak — environment orqali beriladi, aks holda test o'tkazib yuboriladi:
+//
+//	SCHOOL_TEST_DATABASE_URL=postgres://school:school@127.0.0.1:55432/school?sslmode=disable
+//	SCHOOL_TEST_REDIS_URL=redis://127.0.0.1:56379/15     (test bu Redis DB'ni tozalaydi!)
+//	go test ./internal/server/e2e/ -v
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/yusufturaev707/agent-school-pc/internal/agent/buffer"
+	"github.com/yusufturaev707/agent-school-pc/internal/agent/events"
+	"github.com/yusufturaev707/agent-school-pc/internal/agent/wsclient"
+	"github.com/yusufturaev707/agent-school-pc/internal/server/api"
+	"github.com/yusufturaev707/agent-school-pc/internal/server/auth"
+	"github.com/yusufturaev707/agent-school-pc/internal/server/commands"
+	"github.com/yusufturaev707/agent-school-pc/internal/server/ingest"
+	"github.com/yusufturaev707/agent-school-pc/internal/server/presence"
+	"github.com/yusufturaev707/agent-school-pc/internal/server/store"
+	"github.com/yusufturaev707/agent-school-pc/internal/server/ws"
+	"github.com/yusufturaev707/agent-school-pc/pkg/protocol"
+)
+
+const enrollToken = "test-enroll-token-0123456789"
+
+type env struct {
+	t      *testing.T
+	pool   *pgxpool.Pool
+	rdb    *redis.Client
+	srv    *httptest.Server
+	agents *ws.AgentHandler
+	pub    ed25519.PublicKey
+	jwt    string
+	suffix string
+}
+
+func setup(t *testing.T) *env {
+	dbURL, redisURL := os.Getenv("SCHOOL_TEST_DATABASE_URL"), os.Getenv("SCHOOL_TEST_REDIS_URL")
+	if dbURL == "" || redisURL == "" {
+		t.Skip("SCHOOL_TEST_DATABASE_URL va SCHOOL_TEST_REDIS_URL berilmagan")
+	}
+	ctx := context.Background()
+	if err := store.Migrate(ctx, dbURL); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := store.Open(ctx, dbURL, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	ropts, err := redis.ParseURL(redisURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(ropts)
+	t.Cleanup(func() { rdb.Close() })
+	if err := rdb.FlushDB(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if testing.Verbose() {
+		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	signer := auth.NewSigner(priv)
+	jwt := auth.JWT{Secret: []byte("e2e-secret-e2e-secret-e2e-secret!!"), TTL: time.Hour}
+
+	tracker := presence.New(rdb, pool, 90*time.Second, log)
+	tracker.FlushEvery = 300 * time.Millisecond
+	writer := ingest.NewWriter(pool, rdb, 100, 100*time.Millisecond, log)
+	bus := commands.NewBus(rdb, log)
+	agents := &ws.AgentHandler{Pool: pool, Presence: tracker, Writer: writer, Commands: bus, Conns: ws.NewManager(), Log: log}
+	dashboard := &ws.DashboardHub{Pool: pool, RDB: rdb, JWT: jwt, Log: log}
+	rest := &api.Server{
+		Pool: pool, Presence: tracker, Commands: bus, Signer: signer, JWT: jwt, EnrollToken: enrollToken,
+		HeartbeatInterval: 30 * time.Second, UninstallCodeTTL: time.Hour, Log: log,
+	}
+	mux := http.NewServeMux()
+	rest.Register(mux)
+	mux.Handle("GET /ws/agent", agents)
+	mux.Handle("GET /ws/dashboard", dashboard)
+	srv := httptest.NewServer(mux)
+
+	workCtx, stop := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Go(func() { tracker.Run(workCtx) })
+	wg.Go(func() { writer.Run(workCtx) })
+	wg.Go(func() { dashboard.Run(workCtx) })
+	wg.Go(func() { bus.Listen(workCtx, agents.OnCommandSignal) })
+	t.Cleanup(func() {
+		agents.Shutdown(5 * time.Second)
+		dashboard.Shutdown()
+		srv.Close()
+		stop()
+		wg.Wait()
+	})
+
+	// Har test o'z ierarxiyasi va admini bilan (bir DB'da qayta ishga tushirsa ham to'qnashmaydi)
+	e := &env{t: t, pool: pool, rdb: rdb, srv: srv, agents: agents, pub: pub, suffix: strconv.FormatInt(time.Now().UnixNano()%1e13, 36)}
+	hash, _ := auth.HashPassword("admin-password-123")
+	e.exec(`INSERT INTO regions (code, name) VALUES ('r` + e.suffix + `', 'Test viloyat')`)
+	e.exec(`INSERT INTO districts (region_id, code, name) SELECT id, 'd1', 'Test tuman' FROM regions WHERE code = 'r` + e.suffix + `'`)
+	e.exec(`INSERT INTO schools (district_id, code, name) SELECT d.id, 's1', 'Test maktab' FROM districts d JOIN regions r ON r.id = d.region_id WHERE r.code = 'r` + e.suffix + `'`)
+	e.exec(`INSERT INTO users (username, password_hash, full_name, role) VALUES ($1, $2, 'Admin', 'republic')`, "admin"+e.suffix, hash)
+
+	var login struct {
+		AccessToken string `json:"access_token"`
+	}
+	e.call("POST", "/api/auth/login", "", map[string]string{"username": "admin" + e.suffix, "password": "admin-password-123"}, 200, &login)
+	e.jwt = login.AccessToken
+	return e
+}
+
+func (e *env) exec(sql string, args ...any) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(context.Background(), sql, args...); err != nil {
+		e.t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func (e *env) count(sql string, args ...any) int {
+	e.t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		e.t.Fatalf("%s: %v", sql, err)
+	}
+	return n
+}
+
+// call — HTTP so'rov. auth: "" — admin JWT, "enroll" — X-Enroll-Token, boshqa — device token.
+func (e *env) call(method, path, authz string, body any, wantStatus int, out any) {
+	e.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	switch {
+	case authz == "enroll":
+		req.Header.Set("X-Enroll-Token", enrollToken)
+	case authz != "":
+		req.Header.Set("Authorization", "Bearer "+authz)
+	case e.jwt != "":
+		req.Header.Set("Authorization", "Bearer "+e.jwt)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != wantStatus {
+		e.t.Fatalf("%s %s: status %d (kutilgan %d): %s", method, path, resp.StatusCode, wantStatus, data)
+	}
+	if out != nil {
+		if err := json.Unmarshal(data, out); err != nil {
+			e.t.Fatalf("%s %s: javob JSON emas: %s", method, path, data)
+		}
+	}
+}
+
+func (e *env) wsURL(path string) string { return "ws" + strings.TrimPrefix(e.srv.URL, "http") + path }
+
+func (e *env) schoolID() int32 {
+	var id int32
+	err := e.pool.QueryRow(context.Background(),
+		`SELECT s.id FROM schools s JOIN districts d ON d.id = s.district_id JOIN regions r ON r.id = d.region_id WHERE r.code = $1`,
+		"r"+e.suffix).Scan(&id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+type enrolled struct {
+	DeviceID         string `json:"device_id"`
+	DeviceToken      string `json:"device_token"`
+	CommandPublicKey string `json:"command_public_key"`
+	HeartbeatSec     int    `json:"heartbeat_interval_sec"`
+}
+
+func (e *env) enroll(hostname string) enrolled {
+	var out enrolled
+	e.call("POST", "/api/agent/enroll", "enroll", map[string]any{
+		"school_id": e.schoolID(), "hostname": hostname, "os": "windows", "os_version": "Windows 11",
+		"agent_version": "1.0.0",
+		"hardware": []protocol.HardwareComponent{
+			{Kind: protocol.HWCPU, Model: "Intel i5", Serial: "CPU1"},
+			{Kind: protocol.HWRAM, Model: "DDR4 8GB", Serial: "RAM1", Slot: "DIMM0", CapacityBytes: 8 << 30},
+		},
+	}, 200, &out)
+	return out
+}
+
+// waitFor — shart bajarilguncha kutadi (ko'pi bilan 10 soniya).
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("kutilgan holat bo'lmadi: %s", what)
+}
+
+// dashboard — admin panel WebSocket'iga ulanadi va kelgan xabarlarni kanalga uzatadi.
+func (e *env) dashboard(ctx context.Context) <-chan map[string]any {
+	c, _, err := websocket.Dial(ctx, e.wsURL("/ws/dashboard"), nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	auth, _ := json.Marshal(map[string]string{"type": "auth", "token": e.jwt})
+	if err := c.Write(ctx, websocket.MessageText, auth); err != nil {
+		e.t.Fatal(err)
+	}
+	out := make(chan map[string]any, 100)
+	go func() {
+		defer c.CloseNow()
+		for {
+			_, data, err := c.Read(ctx)
+			if err != nil {
+				return
+			}
+			var m map[string]any
+			_ = json.Unmarshal(data, &m)
+			out <- m
+		}
+	}()
+	return out
+}
+
+func expectDashboard(t *testing.T, ch <-chan map[string]any, match func(map[string]any) bool, what string) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case m := <-ch:
+			t.Logf("dashboard: %v", m)
+			if match(m) {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("dashboard xabari kelmadi: %s", what)
+		}
+	}
+}
+
+func (e *env) redisStatus(deviceID string) string {
+	v, _ := e.rdb.Get(context.Background(), "device:"+deviceID+":status").Result()
+	return v
+}
+
+// ---------------------------------------------------------------- testlar
+
+func TestAgentLifecycle(t *testing.T) {
+	e := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	dash := e.dashboard(ctx)
+	expectDashboard(t, dash, func(m map[string]any) bool { return m["type"] == "auth_ok" }, "auth_ok")
+
+	dev := e.enroll("PC-01")
+	if e.count(`SELECT count(*) FROM hardware_components WHERE device_id = $1`, dev.DeviceID) != 2 {
+		t.Fatal("enrollment hardware snapshot saqlanmadi")
+	}
+	pub, err := protocol.ParsePublicKey(dev.CommandPublicKey)
+	if err != nil || !pub.Equal(e.pub) {
+		t.Fatal("command public key noto'g'ri")
+	}
+
+	// --- agent: bufer + emitter + WebSocket klient
+	buf, err := buffer.Open(t.TempDir()+"/buffer.db", 64<<20, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer buf.Close()
+	emit := &events.Emitter{Buffer: buf, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	now := time.Now().UTC().Truncate(time.Second)
+	emit.EmitAt(protocol.KindPower, now.Add(-10*time.Minute), protocol.PowerPayload{Kind: protocol.PowerBoot})
+	emit.EmitAt(protocol.KindUptime, now.Add(-5*time.Minute), protocol.UptimePayload{Start: now.Add(-5 * time.Minute), End: now})
+	emit.EmitAt(protocol.KindAppUsage, now.Add(-4*time.Minute), protocol.AppUsagePayload{App: "chrome.exe", Path: `C:\chrome.exe`, Start: now.Add(-4 * time.Minute), End: now.Add(-1 * time.Minute), Seconds: 180})
+	emit.Emit(protocol.KindTamper, protocol.TamperPayload{What: "helper_killed", Detail: "test"})
+	emit.Emit(protocol.KindUpdateStatus, protocol.UpdateStatusPayload{FromVersion: "1.0.0", ToVersion: "1.1.0", Result: protocol.UpdateRolledBack, Reason: "health check"})
+	emit.Emit(protocol.KindAgentStatus, protocol.AgentStatusPayload{AgentVersion: "1.0.1", OSVersion: "Windows 11 23H2", Hostname: "PC-01-NEW"})
+	emit.Emit(protocol.KindAgentLog, protocol.AgentLogPayload{Level: "ERROR", Msg: "sinov xatosi", Attrs: map[string]any{"k": "v"}})
+	emit.Emit("future_kind", map[string]string{"x": "y"}) // noma'lum tur: ack qilinib tashlanishi kerak
+	emit.Inventory(nil, &protocol.SoftwareList{Hash: "h1", Items: []protocol.SoftwareItem{{Name: "7-Zip", Version: "23.01"}, {Name: "Chrome", Version: "120"}}})
+	emit.HWAlert(protocol.HWAlert{Change: protocol.HWRemoved, Kind: protocol.HWRAM, Old: &protocol.HardwareComponent{Kind: protocol.HWRAM, Serial: "RAM1"}})
+
+	commandsCh := make(chan string, 4)
+	shutdown := false
+	var mu sync.Mutex
+	agentCtx, stopAgent := context.WithCancel(ctx)
+	client := wsclient.New(wsclient.Options{
+		URL: e.wsURL("/ws/agent"), DeviceID: dev.DeviceID, Token: dev.DeviceToken, Version: "1.0.0",
+		Buffer: buf, HeartbeatInterval: func() time.Duration { return 30 * time.Second },
+		HealthFile: t.TempDir() + "/health", OnCommand: func(s string) { commandsCh <- s },
+		IsShutdown: func() bool { mu.Lock(); defer mu.Unlock(); return shutdown },
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	agentDone := make(chan struct{})
+	go func() { _ = client.Run(agentCtx); close(agentDone) }()
+
+	// --- online: Redis + dashboard
+	expectDashboard(t, dash, func(m map[string]any) bool {
+		return m["type"] == "status" && m["device_id"] == dev.DeviceID && m["status"] == "online"
+	}, "online holati")
+	if s := e.redisStatus(dev.DeviceID); s != "online" {
+		t.Fatalf("Redis holati %q", s)
+	}
+
+	// --- barcha hodisalar ack qilinib buferdan o'chadi
+	waitFor(t, "bufer bo'shashi (hamma hodisa ack qilindi)", func() bool { n, _, _ := buf.Stats(); return n == 0 })
+	checks := map[string]int{
+		`SELECT count(*) FROM power_events WHERE device_id = $1`:                                            1,
+		`SELECT count(*) FROM uptime_samples WHERE device_id = $1 AND seconds = 300`:                        1,
+		`SELECT count(*) FROM app_usage WHERE device_id = $1 AND app_name = 'chrome.exe'`:                   1,
+		`SELECT count(*) FROM agent_logs WHERE device_id = $1`:                                              1,
+		`SELECT count(*) FROM device_alerts WHERE device_id = $1`:                                           3, // tamper, update, hardware
+		`SELECT count(*) FROM agent_update_events WHERE device_id = $1 AND result = 'rolled_back'`:          1,
+		`SELECT count(*) FROM installed_software WHERE device_id = $1`:                                      2,
+		`SELECT count(*) FROM software_changes WHERE device_id = $1`:                                        0, // birinchi snapshot
+		`SELECT count(*) FROM devices WHERE id = $1 AND agent_version = '1.0.1' AND hostname = 'PC-01-NEW'`: 1,
+	}
+	for sql, want := range checks {
+		if got := e.count(sql, dev.DeviceID); got != want {
+			t.Errorf("%s = %d, kutilgan %d", sql, got, want)
+		}
+	}
+	expectDashboard(t, dash, func(m map[string]any) bool { return m["type"] == "alert" && m["category"] == "tamper" }, "tamper alert")
+
+	// --- dublikat: ack yo'lda yo'qolsa agent hodisani qayta yuboradi — DB'da ikkinchi qator paydo bo'lmaydi
+	ev, _ := protocol.NewEvent(protocol.KindPower, now.Add(-9*time.Minute), protocol.PowerPayload{Kind: protocol.PowerWake})
+	raw, _ := protocol.Encode(ev)
+	for range 2 { // ikkinchi marta — "ack kelmagan" deb qayta yuborilgan nusxa
+		_ = buf.Append(buffer.Critical, ev.TS, raw)
+		waitFor(t, "hodisa ack qilinishi", func() bool { n, _, _ := buf.Stats(); return n == 0 })
+	}
+	if got := e.count(`SELECT count(*) FROM power_events WHERE device_id = $1`, dev.DeviceID); got != 2 {
+		t.Fatalf("power_events = %d, kutilgan 2 (dublikat yozilmasligi kerak)", got)
+	}
+
+	// --- software o'zgarishi tarixga yoziladi
+	emit.Inventory(nil, &protocol.SoftwareList{Hash: "h2", Items: []protocol.SoftwareItem{{Name: "7-Zip", Version: "24.00"}, {Name: "Chrome", Version: "120"}}})
+	waitFor(t, "ikkinchi software snapshot", func() bool {
+		return e.count(`SELECT count(*) FROM software_changes WHERE device_id = $1`, dev.DeviceID) == 2 // 24.00 installed + 23.01 removed
+	})
+
+	// --- REST: kartochka, ro'yxat, timeline, statistika
+	var card map[string]any
+	e.call("GET", "/api/devices/"+dev.DeviceID, "", nil, 200, &card)
+	if card["status"] != "online" || card["school_name"] != "Test maktab" {
+		t.Fatalf("kartochka: %v", card)
+	}
+	var list struct {
+		Items []map[string]any `json:"items"`
+		Total int              `json:"total"`
+	}
+	e.call("GET", "/api/devices?q=PC-01", "", nil, 200, &list)
+	if list.Total < 1 {
+		t.Fatalf("ro'yxat: %+v", list)
+	}
+	q := fmt.Sprintf("?from=%s&to=%s", now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+	var tl struct {
+		Segments []map[string]any `json:"segments"`
+		Totals   map[string]int   `json:"totals"`
+	}
+	e.call("GET", "/api/devices/"+dev.DeviceID+"/timeline"+q, "", nil, 200, &tl)
+	// Uptime bo'lagi (5 daqiqa) ulanishdan OLDIN — "yoniq, aloqa yo'q"; oxirgi segment — "on" (hozir ulangan)
+	if tl.Totals["on_no_connection"] != 300 || len(tl.Segments) == 0 || tl.Segments[len(tl.Segments)-1]["state"] != "on" {
+		t.Fatalf("timeline: %+v", tl)
+	}
+	var regionID int
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM regions WHERE code = $1`, "r"+e.suffix).Scan(&regionID)
+	var summary struct {
+		Totals   map[string]any   `json:"totals"`
+		Children []map[string]any `json:"children"`
+	}
+	e.call("GET", fmt.Sprintf("/api/stats/summary%s&level=region&id=%d", q, regionID), "", nil, 200, &summary)
+	if summary.Totals["total"] != float64(1) || len(summary.Children) != 1 {
+		t.Fatalf("summary: %+v", summary)
+	}
+	for _, path := range []string{"/hardware", "/software", "/software/changes", "/usage" + q, "/uptime" + q + "&bucket=hour"} {
+		e.call("GET", "/api/devices/"+dev.DeviceID+path, "", nil, 200, nil)
+	}
+	e.call("GET", "/api/stats/top-apps"+q, "", nil, 200, nil)
+	e.call("GET", "/api/stats/alerts"+q, "", nil, 200, nil)
+	e.call("GET", "/api/stats/agent-versions"+q, "", nil, 200, nil)
+	e.call("GET", "/api/hierarchy/node?level=region&id="+fmt.Sprint(regionID), "", nil, 200, nil)
+	e.call("GET", "/api/hierarchy/children", "", nil, 200, nil)
+
+	// --- imzolangan buyruq Redis orqali agentga yetadi
+	e.call("POST", "/api/devices/"+dev.DeviceID+"/commands", "", map[string]any{"command": "config", "args": map[string]any{"log_level": "debug"}}, 200, nil)
+	e.call("POST", "/api/devices/"+dev.DeviceID+"/commands", "", map[string]any{"command": "config", "args": map[string]any{"secret": 1}}, 422, nil)
+	select {
+	case signed := <-commandsCh:
+		payload, err := protocol.VerifyToken(signed, pub)
+		if err != nil {
+			t.Fatal("buyruq imzosi noto'g'ri:", err)
+		}
+		var c protocol.CommandPayload
+		_ = json.Unmarshal(payload, &c)
+		if c.DeviceID != dev.DeviceID || c.Cmd != protocol.CmdConfig || c.Args["log_level"] != "debug" {
+			t.Fatalf("buyruq: %+v", c)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("buyruq agentga yetib kelmadi")
+	}
+
+	// --- kompyuter o'chirilmoqda: agent "shutdown" bilan yopadi -> offline
+	mu.Lock()
+	shutdown = true
+	mu.Unlock()
+	stopAgent()
+	<-agentDone
+	expectDashboard(t, dash, func(m map[string]any) bool {
+		return m["type"] == "status" && m["device_id"] == dev.DeviceID && m["status"] == "offline" && m["reason"] == "shutdown"
+	}, "offline (shutdown)")
+	waitFor(t, "DB'da offline holat", func() bool {
+		return e.count(`SELECT count(*) FROM devices WHERE id = $1 AND status = 'offline'`, dev.DeviceID) == 1
+	})
+	if n := e.count(`SELECT count(*) FROM status_events WHERE device_id = $1`, dev.DeviceID); n != 2 {
+		t.Fatalf("status_events = %d, kutilgan 2 (online, offline)", n)
+	}
+}
+
+// rawAgent — protokolni qo'lda bajaradigan minimal agent (chegaraviy holatlar uchun).
+func (e *env) rawAgent(ctx context.Context, dev enrolled) *websocket.Conn {
+	c, _, err := websocket.Dial(ctx, e.wsURL("/ws/agent"), nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	data, _ := protocol.Encode(protocol.Auth{DeviceID: dev.DeviceID, Token: dev.DeviceToken})
+	if err := c.Write(ctx, websocket.MessageText, data); err != nil {
+		e.t.Fatal(err)
+	}
+	_, reply, err := c.Read(ctx)
+	if err != nil {
+		e.t.Fatal("auth_ok kelmadi:", err)
+	}
+	if m, _ := protocol.Decode(reply); m == nil || m.MessageType() != protocol.TypeAuthOK {
+		e.t.Fatalf("auth_ok o'rniga: %s", reply)
+	}
+	return c
+}
+
+func TestConnectionEdgeCases(t *testing.T) {
+	e := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	dev := e.enroll("PC-02")
+
+	// Noto'g'ri token -> 4401
+	c, _, err := websocket.Dial(ctx, e.wsURL("/ws/agent"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad, _ := protocol.Encode(protocol.Auth{DeviceID: dev.DeviceID, Token: "wrong"})
+	_ = c.Write(ctx, websocket.MessageText, bad)
+	if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != protocol.CloseAuthFailed {
+		t.Fatalf("noto'g'ri token: %v", err)
+	}
+
+	// Ikkinchi ulanish birinchisini 4409 bilan yopadi, holat online qoladi
+	first := e.rawAgent(ctx, dev)
+	waitFor(t, "online", func() bool { return e.redisStatus(dev.DeviceID) == "online" })
+	second := e.rawAgent(ctx, dev)
+	if _, _, err := first.Read(ctx); websocket.CloseStatus(err) != protocol.CloseReplaced {
+		t.Fatalf("eski ulanish 4409 bilan yopilishi kerak edi: %v", err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if s := e.redisStatus(dev.DeviceID); s != "online" {
+		t.Fatalf("almashtirishdan keyin holat %q (online bo'lishi kerak)", s)
+	}
+
+	// Kutilmagan uzilish (TCP uzildi) -> "aloqa yo'q"
+	second.CloseNow()
+	waitFor(t, "no_connection", func() bool { return e.redisStatus(dev.DeviceID) == "no_connection" })
+
+	// Buzuq hodisa ack qilinadi (agent abadiy qayta yubormasin), DB'ga yozilmaydi
+	third := e.rawAgent(ctx, dev)
+	defer third.CloseNow()
+	badUptime, _ := protocol.NewEvent(protocol.KindUptime, time.Now(), protocol.UptimePayload{Start: time.Now().Add(-time.Hour), End: time.Now()})
+	data, _ := protocol.Encode(badUptime)
+	_ = third.Write(ctx, websocket.MessageText, data)
+	for {
+		_, reply, err := third.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, _ := protocol.Decode(reply); m != nil && m.MessageType() == protocol.TypeAck {
+			if ids := m.(protocol.Ack).EventIDs; len(ids) != 1 || ids[0] != badUptime.EventID {
+				t.Fatalf("ack: %v", ids)
+			}
+			break
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM uptime_samples WHERE device_id = $1`, dev.DeviceID); n != 0 {
+		t.Fatal("1 soatlik uptime bo'lagi yozilmasligi kerak edi")
+	}
+}
+
+func TestUpdateAndUninstall(t *testing.T) {
+	e := setup(t)
+	dev := e.enroll("PC-03")
+
+	// Update manifest: reliz yo'q -> 204; 100% rollout -> manifest
+	platform := "windows-amd64"
+	e.call("GET", "/api/agent/update-manifest?platform="+platform+"&channel=e2e"+e.suffix, dev.DeviceToken, nil, 204, nil)
+	var rel struct {
+		ID int `json:"id"`
+	}
+	e.call("POST", "/api/updates/releases", "", map[string]any{
+		"version": "9.9.9", "platform": platform, "channel": "e2e" + e.suffix, "url": "https://example.uz/a.exe",
+		"sha256": strings.Repeat("a", 64), "size_bytes": 100, "signature": "sig",
+	}, 201, &rel)
+	e.call("GET", "/api/agent/update-manifest?platform="+platform+"&channel=e2e"+e.suffix, dev.DeviceToken, nil, 204, nil) // 0%
+	e.call("PUT", fmt.Sprintf("/api/updates/releases/%d/rollout", rel.ID), "", map[string]any{"rollout_percent": 100}, 200, nil)
+	var manifest map[string]any
+	e.call("GET", "/api/agent/update-manifest?platform="+platform+"&channel=e2e"+e.suffix, dev.DeviceToken, nil, 200, &manifest)
+	if manifest["version"] != "9.9.9" || manifest["signature"] != "sig" {
+		t.Fatalf("manifest: %v", manifest)
+	}
+	e.call("GET", "/api/agent/update-manifest?platform="+platform, "wrong-token", nil, 401, nil)
+
+	// Uninstall: kod imzolangan, bir martalik
+	var code struct {
+		Code string `json:"code"`
+	}
+	e.call("POST", "/api/devices/"+dev.DeviceID+"/uninstall-code", "", nil, 200, &code)
+	payload, err := protocol.VerifyToken(code.Code, e.pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var u protocol.UninstallPayload
+	_ = json.Unmarshal(payload, &u)
+	if u.T != protocol.SignedUninstall || u.DeviceID != dev.DeviceID || u.Nonce == "" {
+		t.Fatalf("uninstall kodi: %+v", u)
+	}
+	e.call("POST", "/api/agent/uninstall", dev.DeviceToken, map[string]string{"nonce": u.Nonce}, 200, nil)
+	// Kompyuter o'chirildi: token endi ishlamaydi
+	e.call("POST", "/api/agent/uninstall", dev.DeviceToken, map[string]string{"nonce": u.Nonce}, 401, nil)
+	if n := e.count(`SELECT count(*) FROM devices WHERE id = $1 AND uninstalled_at IS NOT NULL`, dev.DeviceID); n != 1 {
+		t.Fatal("uninstalled_at qo'yilmadi")
+	}
+
+	// RBAC: noto'g'ri enroll token, tokensiz so'rov
+	e.call("GET", "/api/agent/regions", "nope", nil, 401, nil)
+	saved := e.jwt
+	e.jwt = ""
+	e.call("GET", "/api/devices", "", nil, 401, nil)
+	e.jwt = saved
+}

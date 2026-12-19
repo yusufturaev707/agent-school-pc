@@ -9,8 +9,9 @@
 #   NFPM_PASSPHRASE
 #   MACOS_CERTS_P12_BASE64, MACOS_CERTS_PASSWORD, DEV_ID_APP, DEV_ID_INSTALLER,
 #   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD
-#   ENROLL_TOKEN, API_URL    Windows installer ichiga yoziladigan qiymatlar
-#   ADMIN_API_TOKEN          backend'ga relizni ro'yxatdan o'tkazish uchun
+#   ENROLL_TOKEN, API_URL    Windows installer ichiga yoziladigan qiymatlar (API_URL = https://monitoring.example.uz)
+#   RELEASE_ADMIN_USER, RELEASE_ADMIN_PASSWORD
+#                            respublika darajasidagi admin: relizni serverda ro'yxatga olish uchun
 
 name: agent-release
 
@@ -26,28 +27,27 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
-    defaults: { run: { working-directory: client } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version-file: client/go.mod }
+        with: { go-version-file: go.mod }
       - id: v
         run: echo "version=${GITHUB_REF_NAME#agent-v}" >> "$GITHUB_OUTPUT"
       - run: make test
-      - run: make build VERSION=${{ steps.v.outputs.version }} RELEASE_PUBKEY=${{ secrets.RELEASE_PUBLIC_KEY }}
+      - run: make agent VERSION=${{ steps.v.outputs.version }} RELEASE_PUBKEY=${{ secrets.RELEASE_PUBLIC_KEY }}
       - uses: actions/upload-artifact@v4
-        with: { name: dist, path: client/dist }
+        with: { name: dist, path: dist }
 
   windows:
     needs: build
     runs-on: windows-latest
-    defaults: { run: { working-directory: client, shell: pwsh } }
+    defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version-file: client/go.mod }
+        with: { go-version-file: go.mod }
       - uses: actions/download-artifact@v4
-        with: { name: dist, path: client/dist }
+        with: { name: dist, path: dist }
       - name: Authenticode imzo (EXE)
         run: |
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String("${{ secrets.WIN_CERT_PFX_BASE64 }}"))
@@ -62,7 +62,7 @@ jobs:
         run: |
           $v = "${{ needs.build.outputs.version }}"
           go run ./cmd/signtool sign --version $v --platform windows-amd64 --file dist\windows-amd64\agent.exe `
-            --url "https://downloads.example.uz/agent/$v/windows-amd64/agent.exe" > dist\manifest-windows-amd64.json
+            --url "${{ secrets.API_URL }}/downloads/agent/$v/windows-amd64/agent.exe" > dist\manifest-windows-amd64.json
       - name: Inno Setup installer
         run: |
           choco install innosetup -y --no-progress
@@ -73,18 +73,17 @@ jobs:
             "/Ssigntool=`"$signtool`" sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f `"$env:RUNNER_TEMP\cert.pfx`" /p ${{ secrets.WIN_CERT_PASSWORD }} `$f" `
             installer\windows\schoolagent.iss
       - uses: actions/upload-artifact@v4
-        with: { name: windows, path: "client/dist/installer\nclient/dist/windows-amd64\nclient/dist/manifest-*.json" }
+        with: { name: windows, path: "dist/installer\ndist/windows-amd64\ndist/manifest-*.json" }
 
   linux:
     needs: build
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: client } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version-file: client/go.mod }
+        with: { go-version-file: go.mod }
       - uses: actions/download-artifact@v4
-        with: { name: dist, path: client/dist }
+        with: { name: dist, path: dist }
       - run: chmod +x dist/linux-*/*
       - name: deb/rpm (GPG imzo bilan)
         env:
@@ -100,21 +99,20 @@ jobs:
           v=${{ needs.build.outputs.version }}
           for arch in amd64 arm64; do
             go run ./cmd/signtool sign --version $v --platform linux-$arch --file dist/linux-$arch/agent \
-              --url "https://downloads.example.uz/agent/$v/linux-$arch/agent" > dist/manifest-linux-$arch.json
+              --url "${{ secrets.API_URL }}/downloads/agent/$v/linux-$arch/agent" > dist/manifest-linux-$arch.json
           done
       - uses: actions/upload-artifact@v4
-        with: { name: linux, path: "client/dist/*.deb\nclient/dist/*.rpm\nclient/dist/manifest-*.json" }
+        with: { name: linux, path: "dist/*.deb\ndist/*.rpm\ndist/manifest-*.json" }
 
   macos:
     needs: build
     runs-on: macos-latest
-    defaults: { run: { working-directory: client } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version-file: client/go.mod }
+        with: { go-version-file: go.mod }
       - uses: actions/download-artifact@v4
-        with: { name: dist, path: client/dist }
+        with: { name: dist, path: dist }
       - name: Sertifikatlar va notary profili
         run: |
           echo "${{ secrets.MACOS_CERTS_P12_BASE64 }}" | base64 --decode > "$RUNNER_TEMP/certs.p12"
@@ -141,10 +139,10 @@ jobs:
             # build-pkg.sh imzolagan binary'ni pkg ichidan emas, dist'dan olamiz — shuning uchun qayta imzolaymiz
             codesign --force --options runtime --timestamp --sign "${{ secrets.DEV_ID_APP }}" dist/darwin-$arch/agent
             go run ./cmd/signtool sign --version $v --platform darwin-$arch --file dist/darwin-$arch/agent \
-              --url "https://downloads.example.uz/agent/$v/darwin-$arch/agent" > dist/manifest-darwin-$arch.json
+              --url "${{ secrets.API_URL }}/downloads/agent/$v/darwin-$arch/agent" > dist/manifest-darwin-$arch.json
           done
       - uses: actions/upload-artifact@v4
-        with: { name: macos, path: "client/dist/*.pkg\nclient/dist/manifest-*.json" }
+        with: { name: macos, path: "dist/*.pkg\ndist/manifest-*.json" }
 
   publish:
     needs: [build, windows, linux, macos]
@@ -160,12 +158,20 @@ jobs:
             out/linux/*.deb
             out/linux/*.rpm
             out/macos/*.pkg
-      # Binary'larni downloads serveriga yuklash (infratuzilmaga qarab) va backend'da
-      # relizni rollout_percent = 0 bilan ro'yxatga olish. Foizni admin panelda oshirasiz.
-      - name: Backend'da relizni ro'yxatga olish
+      # Binary'larni serverning /var/www/school-downloads/agent/<versiya>/<platforma>/ papkasiga
+      # yuklash (infratuzilmaga qarab: rsync/scp) va relizni rollout_percent = 0 bilan ro'yxatga
+      # olish. Foizni admin panelda bosqichma-bosqich oshirasiz.
+      - name: Serverda relizni ro'yxatga olish
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          ADMIN_USER: ${{ secrets.RELEASE_ADMIN_USER }}
+          ADMIN_PASSWORD: ${{ secrets.RELEASE_ADMIN_PASSWORD }}
         run: |
+          token=$(jq -n --arg u "$ADMIN_USER" --arg p "$ADMIN_PASSWORD" '{username: $u, password: $p}' |
+            curl -fsS -X POST "$API_URL/api/auth/login" -H "Content-Type: application/json" --data-binary @- |
+            jq -r .access_token)
           for m in $(find out -name 'manifest-*.json'); do
-            curl -fsS -X POST "${{ secrets.API_URL }}/api/updates/releases" \
-              -H "Authorization: Bearer ${{ secrets.ADMIN_API_TOKEN }}" \
+            curl -fsS -X POST "$API_URL/api/updates/releases" \
+              -H "Authorization: Bearer $token" \
               -H "Content-Type: application/json" --data-binary "@$m"
           done

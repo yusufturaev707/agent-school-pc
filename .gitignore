@@ -3,23 +3,20 @@
 *.key
 *.pfx
 *.p12
-backend/certs/
+certs/
 release.pub
-
-# Python
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-.ruff_cache/
+config.yaml
+!deploy/config.example.yaml
 
 # Go
-client/dist/
-client/devhome/
+/dist/
+/devhome/
+/school-server
+*.exe
 
-# Frontend
-frontend/node_modules/
-frontend/dist/
+# Admin panel (web)
+web/node_modules/
+web/dist/
 
 # IDE / OS
 .idea/

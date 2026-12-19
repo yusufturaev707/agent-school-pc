@@ -1,0 +1,43 @@
+# /etc/school-server/config.yaml — server sozlamalari.
+#
+#   sudo install -d -m 0750 -o root -g school /etc/school-server
+#   sudo cp deploy/config.example.yaml /etc/school-server/config.yaml
+#   sudo chown root:school /etc/school-server/config.yaml && sudo chmod 0640 /etc/school-server/config.yaml
+#
+# Har bir qiymatni environment orqali ham berish mumkin (ustun turadi):
+#   SCHOOL_LISTEN, SCHOOL_DATABASE_URL, SCHOOL_REDIS_URL, SCHOOL_JWT_SECRET,
+#   SCHOOL_ENROLL_TOKEN, SCHOOL_COMMAND_KEY_FILE, SCHOOL_LOG_LEVEL, ...
+#
+# "change-me" bilan boshlanadigan qiymatlar bilan server ishga tushmaydi.
+
+# Go server faqat lokal tinglaydi — tashqariga nginx chiqaradi (443).
+listen: 127.0.0.1:8080
+
+database_url: postgres://school:change-me-db-password@localhost:5432/school
+db_max_conns: 32
+redis_url: redis://localhost:6379/0
+
+# Admin panel tokenlari imzosi:  openssl rand -hex 32
+jwt_secret: change-me-jwt-secret
+jwt_ttl: 12h
+
+# Installer bilan tarqatiladigan enrollment token:  openssl rand -hex 24
+enroll_token: change-me-enroll-token
+
+# Buyruqlar va uninstall kodlarini imzolash kaliti (MAXFIY):
+#   sudo -u school school-server keygen -out /etc/school-server/command.key
+# Kalitni almashtirmang: agentlar enrollment paytida olgan public key'ga ishonadi.
+command_key_file: /etc/school-server/command.key
+
+# Agentlar heartbeat intervali (30s..60s) va "aloqa yo'q" deb hisoblash muddati.
+heartbeat_interval: 60s
+alive_ttl: 90s
+
+# Uninstall kodi amal qilish muddati.
+uninstall_code_ttl: 1h
+
+# Hodisalar shuncha vaqtda yoki shuncha to'planganda bitta paket bilan yoziladi.
+batch_interval: 1s
+batch_size: 5000
+
+log_level: info   # debug | info | warn | error

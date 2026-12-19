@@ -1,25 +1,30 @@
-# Backend'ni Debian / Ubuntu serverga o'rnatish
+# Serverni Debian / Ubuntu'ga o'rnatish
 
-Hamma narsa to'g'ridan-to'g'ri serverga o'rnatiladi: apt paketlari, systemd va nginx.
+Server tomoni quyidagilardan iborat: **bitta Go binary** (`school-server`), PostgreSQL + TimescaleDB,
+Redis va nginx. Hammasi to'g'ridan-to'g'ri serverga o'rnatiladi (apt, systemd), Docker ishlatilmaydi.
 
 **Talablar:**
-* **Ubuntu 22.04 / 24.04** yoki **Debian 12**. Tizimdagi Python versiyasi muhim emas: kerakli Python 3.12 ni uv
-  o'zi yuklab oladi.
-* Root (sudo) huquqi.
-* Ikki DNS yozuvi shu serverga qaratilgan bo'lishi kerak:
-  * `panel.example.uz` — admin panel va API (agentlar ham shu manzildan enroll va update qiladi);
-  * `mqtt.example.uz` — agentlarning MQTT ulanishi.
+* **Ubuntu 22.04 / 24.04** yoki **Debian 12**, root (sudo) huquqi.
+* **Bitta domen** shu serverga qaratilgan bo'lishi kerak (masalan `monitoring.example.uz`).
 
-Natijada serverda quyidagilar ishlaydi:
+Hamma narsa shu bitta domen orqali ishlaydi:
+
+| Manzil | Nima | Kim ishlatadi |
+|---|---|---|
+| `https://monitoring.example.uz/` | admin panel (statik fayllar) | administratorlar |
+| `https://monitoring.example.uz/api/...` | REST API | admin panel, installer, agent (update, uninstall) |
+| `wss://monitoring.example.uz/ws/agent` | agentlarning doimiy ulanishi | maktab kompyuterlari |
+| `wss://monitoring.example.uz/ws/dashboard` | jonli holat | admin panel |
+| `https://monitoring.example.uz/downloads/` | agent yangilanish fayllari | agent |
+
+Portlar:
 
 | Xizmat | Port | Kim kira oladi |
 |---|---|---|
-| nginx (panel + API) | 80, 443 | hamma |
-| EMQX (mTLS) | 8883 | faqat sertifikati bor agentlar |
-| EMQX (shifrsiz) | 127.0.0.1:1883 | faqat shu serverdagi worker |
-| EMQX dashboard | 127.0.0.1:18083 | faqat SSH tunnel orqali |
-| uvicorn (API) | 127.0.0.1:8000 | faqat nginx |
-| PostgreSQL, Redis | 127.0.0.1 | faqat API va worker |
+| SSH | 22 | administrator |
+| nginx | 80 (HTTPS'ga yo'naltiradi), 443 | hamma |
+| school-server | 127.0.0.1:8080 | faqat nginx |
+| PostgreSQL, Redis | 127.0.0.1 | faqat school-server |
 
 ---
 
@@ -27,23 +32,13 @@ Natijada serverda quyidagilar ishlaydi:
 
 ```bash
 sudo apt update
-sudo apt install -y nginx redis-server curl gnupg lsb-release rsync git
-sudo useradd --system --home-dir /opt/school-backend --shell /usr/sbin/nologin school
-sudo systemctl enable --now redis-server      # Debian'da sukut bo'yicha faqat 127.0.0.1 da tinglaydi
+sudo apt install -y nginx redis-server git rsync curl gnupg lsb-release ca-certificates
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin school
+sudo systemctl enable --now redis-server      # sukut bo'yicha faqat 127.0.0.1 da tinglaydi
 ```
 
-### uv (Python va paketlar menejeri)
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sudo env UV_UNMANAGED_INSTALL=/usr/local/bin sh
-uv --version
-
-# uv yuklab oladigan Python hamma foydalanuvchiga ochiq papkada tursin.
-# Aks holda u /root ichiga tushadi va `school` foydalanuvchisi .venv'ni ishga tushira olmaydi.
-echo 'UV_PYTHON_INSTALL_DIR=/opt/uv/python' | sudo tee /etc/uv.env
-```
-
-Keyingi qadamlarda uv buyruqlari `sudo env $(cat /etc/uv.env) uv ...` ko'rinishida ishlatiladi.
+Redis faqat jonli holatni (online/offline) va buyruqlar navbatini saqlaydi. Redis qayta ishga tushsa,
+tarixiy ma'lumot yo'qolmaydi: jonli holat agentlarning keyingi heartbeat'larida o'zi tiklanadi.
 
 ## 2. PostgreSQL 16 + TimescaleDB
 
@@ -76,227 +71,237 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;   -- superuser yaratadi, migratsiya 
 SQL
 ```
 
-## 3. Backend kodi
+## 3. Go va Node.js
 
-Kod GitHub'dan olinadi. Repozitoriy ochiq (public), shuning uchun serverga SSH kalit, token yoki
-parol kerak emas: oddiy `git clone` va `git pull` ishlaydi.
+Kod serverning o'zida yig'iladi (`deploy/update.sh`), shuning uchun Go va Node.js kerak.
 
-Ikki papka ishlatiladi:
-
-| Papka | Nima turadi |
-|---|---|
-| `/opt/school-src` | git nusxasi: faqat `git pull` qilinadi, qo'lda o'zgartirilmaydi |
-| `/opt/school-backend` | ishlayotgan backend: kod + `.venv` + `certs/` + `.env` |
-
-Ular alohida bo'lgani uchun `git pull` maxfiy fayllarga (`.env`, `certs/`) hech qachon tegmaydi.
+**Go** rasmiy arxivdan o'rnatiladi (apt'dagi versiya eski). Kerakli versiya `go.mod` faylining
+`go` qatorida yozilgan:
 
 ```bash
-sudo git clone https://github.com/yusufturaev707/agent-school-pc.git /opt/school-src
-sudo mkdir -p /opt/school-backend
-sudo rsync -a /opt/school-src/backend/ /opt/school-backend/
-cd /opt/school-backend
-# .venv yaratadi va aynan uv.lock dagi versiyalarni o'rnatadi (testlarsiz)
-sudo env $(cat /etc/uv.env) uv sync --frozen --no-dev
+GOV=1.27.5      # go.mod dagi versiya
+curl -fsSLO https://go.dev/dl/go$GOV.linux-amd64.tar.gz
+sudo rm -rf /usr/local/go && sudo tar -C /usr/local -xzf go$GOV.linux-amd64.tar.gz
+rm go$GOV.linux-amd64.tar.gz
+echo 'export PATH=$PATH:/usr/local/go/bin' | sudo tee /etc/profile.d/go.sh
+source /etc/profile.d/go.sh
+go version
 ```
 
-`--frozen` bayrog'i `uv.lock`ni o'zgartirmaydi. Serverga kompyuteringizdagi va testdan o'tgan
-versiyalarning aynan o'zi tushadi.
+> Keyinchalik `go.mod` dagi versiya oshsa, `go build` kerakli toolchain'ni o'zi yuklab oladi.
+> Go'ni qo'lda yangilash shart emas.
 
-> Repozitoriy ochiq: undagi hamma narsani internetda istalgan odam ko'radi. `.env`, `certs/`, `*.key`,
-> `release.pub` va boshqa maxfiy fayllar `.gitignore` orqali chiqarib tashlangan. Ularni hech qachon
-> commit qilmang va commit'dan oldin `git status` bilan tekshirib turing.
-
-## 4. Kalitlar va `.env`
+**Node.js 22** admin panelni yig'ish uchun kerak (NodeSource repozitoriyasidan):
 
 ```bash
-cd /opt/school-backend
-sudo .venv/bin/python scripts/gen_keys.py --out certs --broker-host mqtt.example.uz
-sudo cp .env.example .env
-sudo nano .env
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -
+sudo apt install -y nodejs
+node --version
 ```
 
-`.env` da albatta o'zgartiriladigan qatorlar:
+## 4. Kodni yuklab olish
 
-```ini
-JWT_SECRET=<openssl rand -hex 32 natijasi>
-ENROLL_TOKEN=<openssl rand -hex 24 natijasi>     # installer'ga yoziladi
-DATABASE_URL=postgresql://school:KUCHLI_PAROL@localhost:5432/school
-PUBLIC_MQTT_URL=ssl://mqtt.example.uz:8883
-```
-
-Huquqlar: fayllar root'ga tegishli bo'ladi, `school` guruhi faqat o'qiy oladi:
+Repozitoriy ochiq (public), shuning uchun SSH kalit, token yoki parol kerak emas:
 
 ```bash
-sudo chown -R root:school /opt/school-backend
-sudo chmod 750 /opt/school-backend/certs
-sudo chmod 640 /opt/school-backend/.env /opt/school-backend/certs/*
+sudo git clone https://github.com/yusufturaev707/agent-school-pc.git /opt/agent-school-pc
+sudo chown -R "$USER": /opt/agent-school-pc      # git pull va build shu foydalanuvchidan bajariladi
 ```
 
-> `certs/ca.key` va `certs/command.key` — tizimdagi eng maxfiy fayllar. Ularning nusxasini
-> serverdan tashqarida, xavfsiz joyda (shifrlangan) saqlang.
+Repozitoriyda maxfiy narsa yo'q. Sozlamalar va kalitlar repozitoriydan tashqarida, `/etc/school-server/`
+papkasida turadi, shuning uchun `git pull` ularga hech qachon tegmaydi.
 
-## 5. EMQX (MQTT broker)
+> Repozitoriy ochiq: undagi hamma narsani istalgan odam ko'radi. `config.yaml`, `*.key`, `release.pub`
+> kabi maxfiy fayllar `.gitignore` orqali chiqarib tashlangan. Ularni hech qachon commit qilmang.
 
-Konfiguratsiya EMQX **5.8** uchun yozilgan:
+## 5. Sozlamalar va imzolash kaliti
 
 ```bash
-curl -s https://assets.emqx.com/scripts/install-emqx-deb.sh | sudo bash   # EMQX apt repozitoriyasi
-apt-cache policy emqx                    # mavjud versiyalarni ko'ring
-sudo apt install -y emqx=<5.8.x versiya>
+sudo install -d -m 0750 -o root -g school /etc/school-server
+sudo cp /opt/agent-school-pc/deploy/config.example.yaml /etc/school-server/config.yaml
+sudo chown root:school /etc/school-server/config.yaml
+sudo chmod 0640 /etc/school-server/config.yaml
+sudo nano /etc/school-server/config.yaml
 ```
 
-Agar repozitoriya ishlamasa, `.deb` faylni emqx.com/downloads saytidan yuklab oling va
-`sudo apt install ./emqx-5.8.*.deb` bilan o'rnating.
+Albatta o'zgartiriladigan qatorlar (`change-me` qolsa, server ishga tushmaydi):
 
-```bash
-cd /opt/school-backend
-sudo cp emqx/emqx.conf /etc/emqx/emqx.conf
-sudo cp emqx/acl.conf  /etc/emqx/acl.conf
-sudo nano /etc/emqx/emqx.conf             # node.cookie ni tasodifiy qatorga almashtiring
-
-sudo mkdir -p /etc/emqx/certs
-sudo cp certs/ca.crt certs/broker.crt certs/broker.key /etc/emqx/certs/
-sudo chown -R emqx:emqx /etc/emqx/certs
-sudo chmod 600 /etc/emqx/certs/broker.key
-
-sudo systemctl enable --now emqx
-sudo systemctl status emqx
+```yaml
+database_url: postgres://school:KUCHLI_PAROL@localhost:5432/school
+jwt_secret: <openssl rand -hex 32 natijasi>
+enroll_token: <openssl rand -hex 24 natijasi>      # installer'ga yoziladi
 ```
 
-Dashboard'ga kirish uchun o'z kompyuteringizda `ssh -L 18083:127.0.0.1:18083 user@server` ni ishga
-tushirib, brauzerda http://localhost:18083 ni oching. Birinchi kirishda `admin` / `public` bilan kirib,
-**parolni darhol almashtiring**.
-
-## 6. Bazani tayyorlash va xizmatlarni ishga tushirish
+Buyruqlar va uninstall kodlarini imzolash kaliti. Binary hali o'rnatilmagani uchun `go run` ishlatiladi:
 
 ```bash
-cd /opt/school-backend
-sudo -u school .venv/bin/python -m app.migrate
-sudo -u school .venv/bin/python -m app.seed --admin-password 'AdminParoli!'   # 14 viloyat + admin
-# Maktablar ro'yxati CSV'da bo'lsa (ustunlar: region_code, district_code, district_name, school_code, school_name):
-#   ... -m app.seed --admin-password '...' --schools-csv maktablar.csv
+cd /opt/agent-school-pc
+go run ./cmd/server keygen -out /tmp/command.key
+sudo install -m 0640 -o root -g school /tmp/command.key /etc/school-server/command.key
+shred -u /tmp/command.key
+```
 
-sudo cp deploy/school-api.service deploy/school-worker.service /etc/systemd/system/
+> `command.key` tizimdagi eng maxfiy fayl: shu kalit bilan imzolangan buyruqni har bir agent bajaradi.
+> Nusxasini serverdan tashqarida, shifrlangan holda saqlang. Kalitni **almashtirmang**: agentlar
+> enrollment paytida olgan public key'ga ishonadi.
+
+## 6. systemd xizmati
+
+```bash
+sudo cp /opt/agent-school-pc/deploy/school-server.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now school-api school-worker
+sudo systemctl enable school-server       # hozircha ishga tushirilmaydi: binary hali yo'q
+```
+
+## 7. Build va ishga tushirish
+
+```bash
+cd /opt/agent-school-pc
+./deploy/update.sh
+```
+
+Skript quyidagilarni bajaradi:
+
+1. `git pull`;
+2. Go server build;
+3. admin panel build (`web/dist` → `/var/www/school-admin`);
+4. binary'ni `/usr/local/bin/school-server` ga o'rnatish;
+5. `systemctl restart`.
+
+Har ishga tushishda bajarilmagan DB migratsiyalari avtomatik qo'llanadi (`ExecStartPre=... migrate`).
+
+Boshlang'ich ma'lumotlar: 14 ta viloyat va respublika darajasidagi `admin` foydalanuvchi.
+`-schools-csv` berilmasa, har viloyatga 2 ta tuman va har tumanga 3 tadan namunaviy maktab yaratiladi:
+
+```bash
+sudo -u school school-server seed -config /etc/school-server/config.yaml \
+    -admin-password 'KAMIDA-10-BELGILI-PAROL'
+
+# Haqiqiy ro'yxat bilan (CSV ustunlari: region_code,district_code,district_name,school_code,school_name):
+# sudo -u school school-server seed -config /etc/school-server/config.yaml \
+#     -admin-password '...' -schools-csv /path/schools.csv
 ```
 
 Tekshirish:
 
 ```bash
-systemctl status school-api school-worker
-curl -s http://127.0.0.1:8000/api/agent/regions -H "X-Enroll-Token: <ENROLL_TOKEN>" | head
-journalctl -u school-worker -f            # "MQTT ulandi: 127.0.0.1:1883" xabarini kuting
+systemctl status school-server
+curl -s http://127.0.0.1:8080/api/health          # {"ok":true}
+journalctl -u school-server -f                     # loglar
 ```
 
-## 7. Admin panel va nginx
-
-Panel o'z kompyuteringizda yig'iladi (Node.js u yerda bor). Serverga faqat tayyor statik fayllar
-ko'chiriladi, serverga Node.js o'rnatish shart emas.
-
-O'z kompyuteringizda (PowerShell):
-
-```powershell
-cd C:\Projects\agent-school-pc\frontend
-npm ci
-npm run build                      # natija: frontend\dist
-tar.exe -czf ..\admin-dist.tgz -C dist .
-scp ..\admin-dist.tgz user@SERVER_IP:/tmp/
-```
-
-Serverda:
+## 8. nginx va HTTPS
 
 ```bash
-sudo rm -rf /var/www/school-admin && sudo mkdir -p /var/www/school-admin
-sudo tar -xzf /tmp/admin-dist.tgz -C /var/www/school-admin
-sudo chmod -R a+rX /var/www/school-admin
-
-# Agent yangilanishlari shu papkadan beriladi (https://panel.example.uz/downloads/...)
-sudo install -d -m 755 /var/www/school-downloads/agent
-```
-
-nginx va HTTPS:
-
-```bash
-sudo cp /opt/school-backend/deploy/nginx-school.conf /etc/nginx/sites-available/school
-sudo nano /etc/nginx/sites-available/school           # server_name ni o'zgartiring
-sudo ln -s /etc/nginx/sites-available/school /etc/nginx/sites-enabled/school
+sudo cp /opt/agent-school-pc/deploy/nginx.conf /etc/nginx/sites-available/school
+sudo sed -i 's/monitoring.example.uz/SIZNING-DOMENINGIZ/' /etc/nginx/sites-available/school
+sudo ln -s ../sites-available/school /etc/nginx/sites-enabled/school
 sudo rm -f /etc/nginx/sites-enabled/default
+sudo install -d -m 0755 /var/www/school-downloads      # agent yangilanish fayllari
 sudo nginx -t && sudo systemctl reload nginx
 
 sudo apt install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d panel.example.uz
+sudo certbot --nginx -d SIZNING-DOMENINGIZ --redirect
 ```
 
-Shundan so'ng https://panel.example.uz ochiladi. Login `admin`, parol esa seed'da berilgan.
+certbot sertifikatni oladi, konfiguratsiyaga `listen 443 ssl` qo'shadi va 80-portni HTTPS'ga
+yo'naltiradi. Sertifikat avtomatik yangilanadi (tekshirish: `systemctl list-timers | grep certbot`).
 
-## 8. Firewall
+Brauzerda `https://SIZNING-DOMENINGIZ` manzilini oching va `admin` bilan kiring.
+
+## 9. Firewall
 
 ```bash
 sudo apt install -y ufw
 sudo ufw allow OpenSSH
 sudo ufw allow 80,443/tcp
-sudo ufw allow 8883/tcp          # agentlar MQTT (mTLS)
 sudo ufw enable
+sudo ufw status
 ```
 
-PostgreSQL, Redis, 1883, 8000 va 18083 portlari faqat 127.0.0.1 da tinglaydi, ularni ochish shart emas.
-
-Tekshirish: tashqariga faqat 22, 80, 443 va 8883 ochiq bo'lishi kerak.
-
-```bash
-sudo ss -tlnp | grep -v '127.0.0.1\|\[::1\]'
-```
-
-4370 va 5370 ham chiqishi mumkin: bular EMQX'ning ichki klaster portlari, ufw ularni tashqaridan
-yopib turadi. Ro'yxatda 8083 yoki 8084 (EMQX WebSocket) chiqsa, `/etc/emqx/emqx.conf` eskirgan: uni
-`/opt/school-backend/emqx/emqx.conf` dan qayta nusxalab, `sudo systemctl restart emqx` qiling.
+Boshqa port ochilmaydi: Go server, PostgreSQL va Redis faqat `127.0.0.1` da tinglaydi.
 
 ---
 
 ## Kodni yangilash
 
-O'z kompyuteringizda o'zgarishlarni GitHub'ga yuboring:
-
-```powershell
-cd C:\Projects\agent-school-pc
-git status                      # maxfiy fayl yo'qligini tekshiring
-git add -A
-git commit -m "O'zgarish tavsifi"
-git push
-```
-
-Serverda:
-
 ```bash
-cd /opt/school-src && sudo git pull --ff-only
-sudo rsync -a --exclude .venv --exclude certs --exclude .env /opt/school-src/backend/ /opt/school-backend/
-cd /opt/school-backend
-sudo env $(cat /etc/uv.env) uv sync --frozen --no-dev   # paketlar o'zgarmagan bo'lsa, bir zumda tugaydi
-sudo systemctl restart school-api school-worker      # yangi migratsiyalar avtomatik qo'llanadi
+cd /opt/agent-school-pc && ./deploy/update.sh
 ```
 
-Admin panel o'zgargan bo'lsa, 7-qadamdagi `npm run build` va ko'chirishni takrorlang.
+`systemctl restart` paytida server to'g'ri to'xtaydi:
+
+* navbatdagi hodisalar DB'ga yozib bo'linadi;
+* agentlar 1001 kodi bilan uziladi va 1–60 soniya ichida (tasodifiy kechikish bilan) qayta ulanadi;
+* ack olinmagan hodisalarni agentlar qayta yuboradi, dublikatlar DB'da `ON CONFLICT DO NOTHING` bilan tashlanadi.
 
 ## Zaxira nusxa (backup)
-
-Har kecha bazaning nusxasini olish uchun avval papka yaratiladi:
 
 ```bash
 sudo install -d -o postgres -g postgres -m 700 /var/backups/school
 ```
 
-Keyin `/etc/cron.d/school-backup` faylini yarating (14 kundan eski nusxalar o'chiriladi):
+`/etc/cron.d/school-backup` faylini yarating (har kecha ishlaydi, 14 kundan eski nusxalar o'chiriladi):
 
-```
+```cron
 0 2 * * * postgres pg_dump -Fc school > /var/backups/school/school-$(date +\%F).dump && find /var/backups/school -name '*.dump' -mtime +14 -delete
 ```
 
-Nusxalarni boshqa serverga ham ko'chiring. `certs/` papkasini alohida, bir marta, xavfsiz joyga saqlang.
+`/etc/school-server/` papkasini ham zaxiralang (ayniqsa `command.key`), lekin nusxani serverdan
+tashqarida, shifrlangan holda saqlang.
 
 ## Kompyuterlar soni o'sganda
 
-Bitta server pilot va bir necha o'n ming kompyuter uchun yetadi. 100 000+ kompyuter uchun quyidagilarni ajratish tavsiya etiladi:
-1. PostgreSQL alohida kuchli serverga (tez SSD, replika bilan) ko'chiriladi.
-2. EMQX bir nechta node'dan iborat klasterga aylantiriladi.
-3. `school-worker` bir nechta serverda ishga tushiriladi. Ular `$share/ingest/...` obunasi orqali yukni o'zaro bo'lishadi. Bunday holatda worker EMQX'ga 8883 va `worker.crt` orqali ulanadi (`.env`: `MQTT_TLS=true`).
+Bitta `school-server` jarayoni o'n minglab WebSocket ulanishini ko'tara oladi: har ulanishga ikki
+goroutine va bitta fayl deskriptor ketadi. Heartbeat'lar PostgreSQL'ga emas, Redis'ga (pipeline bilan)
+yoziladi. Hodisalar esa sekundiga bir marta `COPY` bilan paket qilib yoziladi.
+
+**1. Tizim chegaralari.** `/etc/sysctl.d/90-school.conf` faylini yarating, keyin `sudo sysctl --system`:
+
+```ini
+fs.file-max = 2097152
+net.core.somaxconn = 65535
+net.ipv4.ip_local_port_range = 1024 65535
+net.ipv4.tcp_tw_reuse = 1
+```
+
+`/etc/nginx/nginx.conf` faylida:
+
+```nginx
+worker_rlimit_nofile 1048576;
+events { worker_connections 65535; }
+```
+
+**2. Bir nechta instance.** nginx har bir agent ulanishini `127.0.0.1:8080` ga alohida TCP ulanish
+orqali uzatadi. Bitta manzilga ~64 000 dan ortiq lokal port ochib bo'lmaydi, shuning uchun taxminan
+50 000 agentdan oshganda bir nechta instance ishga tushiriladi, har biri o'z portida.
+
+Instance'lar bir-biri bilan Redis orqali ishlaydi: buyruqlar (`commands:<id>`), jonli holat va dashboard
+xabarlari hamma instance'ga yetadi. Migratsiyani bir vaqtda faqat bitta instance bajaradi
+(PostgreSQL advisory lock).
+
+Ikkinchi instance (8081-port):
+
+```bash
+sudo cp /etc/systemd/system/school-server.service /etc/systemd/system/school-server-8081.service
+sudo sed -i '/^\[Service\]/a Environment=SCHOOL_LISTEN=127.0.0.1:8081' \
+    /etc/systemd/system/school-server-8081.service
+sudo systemctl daemon-reload && sudo systemctl enable --now school-server-8081
+```
+
+Keyin nginx'da `proxy_pass http://127.0.0.1:8080;` qatorlarini upstream bilan almashtiring:
+
+```nginx
+upstream school_backend {
+    least_conn;
+    server 127.0.0.1:8080;
+    server 127.0.0.1:8081;
+}
+# ... proxy_pass http://school_backend;
+```
+
+`deploy/update.sh` faqat `school-server` ni qayta ishga tushiradi: qo'shimcha instance'larni ham
+qayta ishga tushirishni unutmang (`sudo systemctl restart school-server-8081`).
+
+**3. PostgreSQL.** Asosiy sozlamalarni `timescaledb-tune` qiladi. Hajm katta bo'lsa, bazani alohida
+serverga chiqaring va har bir instance uchun `db_max_conns` ni shunga qarab sozlang.

@@ -1,0 +1,44 @@
+# /etc/systemd/system/school-server.service
+#
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now school-server
+#   journalctl -u school-server -f          # loglar
+#
+# Har ishga tushishda avval bajarilmagan migratsiyalar qo'llanadi (ExecStartPre).
+# `systemctl restart` -> SIGTERM -> graceful shutdown: navbatdagi hodisalar DB'ga yoziladi,
+# agentlar 1001 kodi bilan uziladi va 1-60 soniyada qayta ulanadi.
+
+[Unit]
+Description=Maktab kompyuterlari nazorat tizimi (school-server)
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=school
+Group=school
+ExecStartPre=/usr/local/bin/school-server migrate -config /etc/school-server/config.yaml
+ExecStart=/usr/local/bin/school-server serve -config /etc/school-server/config.yaml
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=45
+
+# Har bir agent ulanishi = 1 fayl deskriptor. 100 000+ ulanish uchun:
+LimitNOFILE=1048576
+
+# Xavfsizlik: jarayon faqat o'ziga keragini ko'radi
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadOnlyPaths=/etc/school-server
+
+[Install]
+WantedBy=multi-user.target
