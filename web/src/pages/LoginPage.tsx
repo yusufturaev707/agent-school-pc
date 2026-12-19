@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { Ic } from "../components/Icon";
 
 export function LoginPage() {
   const { user, login } = useAuth();
@@ -27,14 +28,19 @@ export function LoginPage() {
   return (
     <div className="login">
       <form className="card login-card" onSubmit={submit}>
-        <h1>Maktab kompyuterlari</h1>
-        <p className="muted small">Nazorat paneliga kirish</p>
+        <span className="drawer__logo">
+          <Ic name="shield" />
+        </span>
+        <h1>Maktab nazorati</h1>
+        <p className="muted" style={{ margin: "0 0 16px" }}>
+          Maktab kompyuterlari monitoringi — tizimga kiring
+        </p>
         <label className="field">
-          <span className="small">Login</span>
+          <span>Login</span>
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required autoFocus />
         </label>
         <label className="field">
-          <span className="small">Parol</span>
+          <span>Parol</span>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
         </label>
         {error && <p className="error">{error}</p>}

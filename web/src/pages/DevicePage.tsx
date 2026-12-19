@@ -4,6 +4,7 @@ import { api, qs } from "../api/client";
 import type { Alert, AppUsage, Component, Device, Software, SoftwareChange, Timeline as TimelineData, UptimeBucket } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { Card } from "../components/Card";
+import { usePageMeta } from "../components/PageMeta";
 import { BarList } from "../components/charts/BarList";
 import { ColumnChart } from "../components/charts/ColumnChart";
 import { Timeline, TimelineTable } from "../components/charts/Timeline";
@@ -15,7 +16,7 @@ import { useLiveStatus } from "../hooks/LiveStatus";
 import { rangeQuery, useRange } from "../hooks/useRange";
 import { fmtAgo, fmtBytes, fmtNumber, fmtDate, fmtDateTime, fmtDayShort, fmtDuration, fmtMonth, fmtTime, toHours } from "../lib/format";
 import { addDays, rangeDays, type DateRange } from "../lib/range";
-import { ALERT_LABEL } from "./DashboardPage";
+import { ALERT_LABEL } from "../lib/labels";
 
 type Tab = "activity" | "software" | "hardware" | "manage";
 const TABS: { key: Tab; label: string }[] = [
@@ -30,6 +31,7 @@ export function DevicePage() {
   const [tab, setTab] = useState<Tab>("activity");
   const device = useApi<Device>(`/api/devices/${id}`);
   const { overrides } = useLiveStatus();
+  usePageMeta({ title: device.data?.hostname ?? "Kompyuter", crumbs: [{ label: "Kompyuterlar", to: "/devices" }] });
 
   if (device.error) return <p className="error">{device.error}</p>;
   const d = device.data;
@@ -38,12 +40,9 @@ export function DevicePage() {
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>{d.hostname}</h1>
-          <p className="muted small">
-            {d.os_version} · agent {d.agent_version ?? "—"} · ro'yxatga olingan {fmtDate(d.enrolled_at)}
-          </p>
-        </div>
+        <p>
+          {d.os_version} · agent {d.agent_version ?? "—"} · ro'yxatga olingan {fmtDate(d.enrolled_at)}
+        </p>
         <div className="head-badges">
           <StatusBadge status={overrides.get(d.id) ?? d.status} />
           <span className="muted small">oxirgi aloqa: {fmtAgo(d.last_seen_at)}</span>

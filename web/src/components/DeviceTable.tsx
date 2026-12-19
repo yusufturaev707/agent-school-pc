@@ -5,6 +5,8 @@ import type { DeviceRow, Page } from "../api/types";
 import { useApi } from "../hooks/useApi";
 import { useLiveStatus } from "../hooks/LiveStatus";
 import { fmtAgo, fmtNumber } from "../lib/format";
+import { OS_LABEL } from "../lib/labels";
+import { Ic } from "./Icon";
 import { ConditionBadge, StatusBadge } from "./Status";
 
 export interface DeviceFilter {
@@ -16,10 +18,12 @@ export interface DeviceFilter {
 }
 
 const PAGE_SIZE = 50;
-const OS_LABEL = { windows: "Windows", linux: "Linux", macos: "macOS" } as const;
 
-/** Kompyuterlar ro'yxati (sahifalab). Holat ustuni WebSocket orqali jonli yangilanadi. */
-export function DeviceTable({ filter }: { filter: DeviceFilter }) {
+/**
+ * Kompyuterlar ro'yxati (sahifalab). Holat ustuni WebSocket orqali jonli yangilanadi.
+ * `onSelect` berilsa — qator bosilganda chaqiriladi (masalan, yon panelda tezkor ko'rish).
+ */
+export function DeviceTable({ filter, onSelect, selected }: { filter: DeviceFilter; onSelect?: (d: DeviceRow) => void; selected?: string }) {
   const [page, setPage] = useState(1);
   const filterKey = JSON.stringify(filter);
   useEffect(() => setPage(1), [filterKey]); // filtr o'zgarsa — birinchi sahifaga
@@ -46,9 +50,16 @@ export function DeviceTable({ filter }: { filter: DeviceFilter }) {
           </thead>
           <tbody>
             {data?.items.map((d) => (
-              <tr key={d.id}>
+              <tr
+                key={d.id}
+                className={[onSelect && "is-clickable", selected === d.id && "is-selected"].filter(Boolean).join(" ") || undefined}
+                onClick={onSelect && (() => onSelect({ ...d, status: overrides.get(d.id) ?? d.status }))}
+              >
                 <td>
-                  <Link to={`/devices/${d.id}`}>{d.hostname}</Link>
+                  <Link to={`/devices/${d.id}`} onClick={(e) => e.stopPropagation()}>
+                    <b>{d.hostname}</b>
+                  </Link>
+                  <div className="sub">{d.os_version || OS_LABEL[d.os]}</div>
                 </td>
                 <td>{d.school_name}</td>
                 <td>
@@ -75,15 +86,17 @@ export function DeviceTable({ filter }: { filter: DeviceFilter }) {
       {data && (
         <div className="pager">
           <span className="muted small">Jami: {fmtNumber(data.total)} ta</span>
-          <button className="btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-            ← Oldingi
-          </button>
-          <span className="small">
-            {page} / {pages}
+          <span className="pager__btns">
+            <span className="small">
+              {page} / {pages}
+            </span>
+            <button className="icon-btn" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Oldingi sahifa">
+              <Ic name="chevron" className="flip" />
+            </button>
+            <button className="icon-btn" disabled={page >= pages} onClick={() => setPage(page + 1)} aria-label="Keyingi sahifa">
+              <Ic name="chevron" />
+            </button>
           </span>
-          <button className="btn-ghost" disabled={page >= pages} onClick={() => setPage(page + 1)}>
-            Keyingi →
-          </button>
         </div>
       )}
     </div>

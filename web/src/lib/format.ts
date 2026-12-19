@@ -67,3 +67,33 @@ export function niceTicks(max: number, count = 4): number[] {
   for (let v = 0; v <= max + step * 0.999; v += step) ticks.push(Math.round(v * 1000) / 1000);
   return ticks;
 }
+
+/** Toshkent vaqti bo'yicha sana: YYYY-MM-DD (analytics so'rovlari uchun). */
+export function isoDay(d: Date): string {
+  const local = new Date(d.getTime() + 5 * 3600 * 1000);
+  return local.toISOString().slice(0, 10);
+}
+
+/** Ko'rsatkich birligiga qarab format: count -> 1 234, percent -> 85,2%, hours -> 12,5 soat. */
+export function fmtUnit(v: number | null | undefined, unit?: string): string {
+  if (v === null || v === undefined) return "—";
+  switch (unit) {
+    case "percent":
+      return fmtPercent(v);
+    case "hours":
+      return `${v.toLocaleString("uz-UZ", { maximumFractionDigits: v < 10 ? 1 : 0 })} soat`;
+    case "gb":
+      return `${v.toLocaleString("uz-UZ", { maximumFractionDigits: v < 10 ? 1 : 0 })} GB`;
+    default:
+      return fmtNumber(Math.round(v * 100) / 100);
+  }
+}
+
+/** O'q yozuvi uchun qisqa format: 12 500 -> 12,5 ming */
+export function fmtCompact(v: number): string {
+  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toLocaleString("uz-UZ", { maximumFractionDigits: 1 })} mln`;
+  if (Math.abs(v) >= 1e4) return `${(v / 1e3).toLocaleString("uz-UZ", { maximumFractionDigits: 1 })} ming`;
+  return v.toLocaleString("uz-UZ", { maximumFractionDigits: 1 });
+}
+
+export const UNIT_LABEL: Record<string, string> = { count: "soni", percent: "%", hours: "soat", gb: "GB" };

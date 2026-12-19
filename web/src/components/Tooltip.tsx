@@ -54,6 +54,11 @@ export function useTip() {
   );
 }
 
+/** Tooltip sarlavhasi (masalan, sana yoki hudud nomi). */
+export function TipTitle({ children }: { children: ReactNode }) {
+  return <div className="tip-title">{children}</div>;
+}
+
 /** Tooltip ichidagi qator: qiymat — asosiy (qalin), nom — ikkinchi darajali. */
 export function TipRow({ value, label, color }: { value: ReactNode; label: ReactNode; color?: string }) {
   return (

@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import { AuthProvider } from "./auth/AuthContext";
+import { applyInitialTheme } from "./lib/theme";
 import "./styles.css";
+
+applyInitialTheme(); // React'dan oldin — sahifa "yorug' miltillamasin"
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

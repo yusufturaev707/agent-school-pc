@@ -10,17 +10,20 @@ import type { DeviceStatus, LiveEvent } from "../api/types";
  *
  * - `overrides` — oxirgi kelgan holatlar (ro'yxatdagi kompyuterlar darhol yangilanadi)
  * - `version`   — har yangi xabarda oshadi (statistikani qayta yuklash uchun signal)
+ * - `events`    — oxirgi 50 ta xabar (yangisi birinchi) — "jonli lenta" uchun
  */
 interface LiveState {
   connected: boolean;
   version: number;
   overrides: ReadonlyMap<string, DeviceStatus>;
+  events: readonly LiveEvent[];
 }
 
-const LiveContext = createContext<LiveState>({ connected: false, version: 0, overrides: new Map() });
+const MAX_EVENTS = 50;
+const LiveContext = createContext<LiveState>({ connected: false, version: 0, overrides: new Map(), events: [] });
 
 export function LiveStatusProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<LiveState>({ connected: false, version: 0, overrides: new Map() });
+  const [state, setState] = useState<LiveState>({ connected: false, version: 0, overrides: new Map(), events: [] });
   const overrides = useRef(new Map<string, DeviceStatus>());
 
   useEffect(() => {
@@ -49,7 +52,12 @@ export function LiveStatusProvider({ children }: { children: ReactNode }) {
           if (overrides.current.size > 5000) overrides.current.clear(); // xotira cheksiz o'smasin
         }
         // status ham, alert ham — statistikani yangilash uchun signal
-        setState((s) => ({ connected: true, version: s.version + 1, overrides: new Map(overrides.current) }));
+        setState((s) => ({
+          connected: true,
+          version: s.version + 1,
+          overrides: new Map(overrides.current),
+          events: [ev, ...s.events].slice(0, MAX_EVENTS),
+        }));
       };
       socket.onclose = () => {
         setState((s) => ({ ...s, connected: false }));

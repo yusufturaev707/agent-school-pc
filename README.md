@@ -54,8 +54,50 @@ Server paketlari:
 | `api` | REST API (`net/http` ServeMux) |
 | `store` | pgx pool, migratsiyalar; `store/queries/*.sql` dan sqlc generatsiya qilgan kod (`store/db`) |
 | `auth` | JWT, bcrypt, device token, Ed25519 imzolovchi, ierarxiya bo'yicha ruxsatlar |
+| `analytics` | dinamik statistika: ko'rsatkichlar × kesimlar katalogi, xavfsiz SQL quruvchi |
 | `rollout`, `timeline` | staged rollout hisobi, kunlik on/off timeline |
 | `config` | YAML + `SCHOOL_*` environment sozlamalari |
+
+## Admin panel
+
+Dizayn — Material Design 3 uslubida, yorug' va qorong'i mavzu (o'ng yuqorida almashtiriladi, tanlov eslab qolinadi).
+Tashqi CDN, shrift yoki xarita serveri ishlatilmaydi — ichki tarmoqda ham to'liq ishlaydi.
+
+| Bo'lim | Nima bor |
+|---|---|
+| Umumiy panel | hozir onlayn (jonli), KPI, bugungi va kechagi soatlik faollik, hududlar xaritasi va reytingi, dasturlar, OS, salomatlik, jonli lenta |
+| Tahlil | **hisobot konstruktori** — istalgan ko'rsatkichni istalgan kesimda (pastda) |
+| Hududlar | respublika → viloyat → tuman → maktab → kompyuterlar; xarita, saralanadigan jadval, CSV |
+| Kompyuterlar | faset filtrlar (raqamlari bilan), qidiruv, tezkor ko'rish paneli, kartochka |
+| Ogohlantirishlar | kunlik dinamika, turlari, hududlar, "hal qilindi" belgilash, CSV |
+| Yangilanishlar | relizlar va bosqichma-bosqich tarqatish (faqat respublika) |
+
+Global qidiruv: `Ctrl K`. Hamma jadvallarni CSV'ga yuklab olish mumkin (Excel o'zbekcha harflarni to'g'ri ochadi).
+
+### Tahlil (dinamik statistika)
+
+Foydalanuvchi uchta narsani tanlaydi: **ko'rsatkich** (onlayn ulushi, ish soati, dastur vaqti, ogohlantirishlar,
+kutilmagan o'chishlar, RAM hajmi ...), **kesim** (hudud, tuman, maktab, OS, CPU, RAM/disk hajmi, agent versiyasi,
+kun, hafta, oy, hafta kuni, kun soati, dastur ...) va **filtr + davr**. Natija — avtomatik tanlangan grafik
+(chiziqli, ustunli, xarita, halqa, issiqlik xaritasi) va jadval. Hudud yoki tumanni bossangiz — bir pog'ona ichkariga.
+Hisobot holati URL'da: havolani yuborsangiz, hamkasbingiz aynan shu hisobotni ko'radi; brauzerda saqlab ham qo'yiladi.
+
+API: `GET /api/analytics/catalog`, `POST /api/analytics/query`, `GET /api/analytics/values?dim=...`
+(hammasi foydalanuvchi doirasi bilan cheklanadi; `?level=&id=` bilan tor doira tanlash mumkin).
+
+**Yangi ko'rsatkich qo'shish** — faqat [`internal/server/analytics/catalog.go`](internal/server/analytics/catalog.go):
+
+```go
+{ID: "night_boots", Label: "Tunda yoqishlar", Unit: UnitCount, Source: "power",
+    expr: "count(*) FILTER (WHERE f.kind = 'boot' AND extract(hour FROM f.time AT TIME ZONE 'Asia/Tashkent') < 6)"},
+```
+
+Admin panel uni avtomatik ko'radi (frontendni o'zgartirish shart emas). SQL'ga faqat katalogdagi ifodalar kiradi,
+foydalanuvchi qiymatlari doim `$1, $2 ...` parametrlari orqali — SQL injection mumkin emas.
+`go test ./internal/server/e2e` katalogdagi har bir ko'rsatkich va kesim SQL'ini haqiqiy bazada tekshiradi.
+
+Xarita chegaralari: © OpenStreetMap contributors (ODbL), soddalashtirilgan ([`web/src/assets/uzRegions.ts`](web/src/assets/uzRegions.ts)).
+Bazadagi hudud kodlari (`andijon`, `toshkent` ...) xaritadagi ID'larga [`RegionMap.tsx`](web/src/components/charts/RegionMap.tsx) da moslanadi.
 
 ## Serverga o'rnatish
 

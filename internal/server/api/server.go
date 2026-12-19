@@ -70,6 +70,11 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/stats/alerts", s.user(s.alertsReport))
 	mux.HandleFunc("GET /api/stats/agent-versions", s.user(s.agentVersions))
 
+	// Dinamik statistika (konstruktor)
+	mux.HandleFunc("GET /api/analytics/catalog", s.user(s.analyticsCatalog))
+	mux.HandleFunc("POST /api/analytics/query", s.user(s.analyticsQuery))
+	mux.HandleFunc("GET /api/analytics/values", s.user(s.analyticsValues))
+
 	// Agent relizlari (staged rollout)
 	mux.HandleFunc("GET /api/updates/releases", s.user(s.listReleases))
 	mux.HandleFunc("POST /api/updates/releases", s.user(s.createRelease))

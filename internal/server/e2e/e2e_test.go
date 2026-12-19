@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -575,4 +576,155 @@ func TestUpdateAndUninstall(t *testing.T) {
 	e.jwt = ""
 	e.call("GET", "/api/devices", "", nil, 401, nil)
 	e.jwt = saved
+}
+
+// TestAnalytics — dinamik statistika: SQL haqiqiy sxemada ishlashi, doira (RBAC) va manbalarni birlashtirish.
+func TestAnalytics(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	school := e.schoolID()
+	var regionID int
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM regions WHERE code = $1`, "r"+e.suffix).Scan(&regionID)
+
+	// Ikki kompyuter: biri onlayn (8 GB RAM), biri o'chiq (RAM noma'lum)
+	newDevice := func(host, status string) string {
+		var id string
+		err := e.pool.QueryRow(ctx, `INSERT INTO devices (school_id, district_id, region_id, hostname, os, status, token_hash)
+			SELECT s.id, s.district_id, d.region_id, $2, 'windows', $3, $4 FROM schools s JOIN districts d ON d.id = s.district_id WHERE s.id = $1
+			RETURNING id`, school, host, status, host+e.suffix).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a, b := newDevice("AN-1", "online"), newDevice("AN-2", "offline")
+	e.exec(`INSERT INTO hardware_components (device_id, kind, model, capacity_bytes) VALUES ($1, 'ram', 'DDR4', 8589934592), ($1, 'cpu', 'Intel i3', NULL)`, a)
+	today := time.Now().In(api.Tashkent)
+	at := time.Date(today.Year(), today.Month(), today.Day(), 9, 0, 0, 0, api.Tashkent)
+	for i, dev := range []string{a, b} {
+		for s := 0; s < 4+i*2; s++ { // a: 20 daqiqa, b: 30 daqiqa
+			start := at.Add(time.Duration(s) * 5 * time.Minute)
+			e.exec(`INSERT INTO uptime_samples (time, end_time, device_id, seconds, event_id) VALUES ($1, $2, $3, 300, gen_random_uuid())`, start, start.Add(5*time.Minute), dev)
+		}
+	}
+	e.exec(`INSERT INTO app_usage (time, end_time, device_id, app_name, duration_sec, event_id) VALUES ($1, $2, $3, 'word.exe', 1800, gen_random_uuid())`, at, at.Add(30*time.Minute), a)
+	e.exec(`INSERT INTO device_alerts (device_id, region_id, district_id, school_id, category, kind, occurred_at)
+		SELECT id, region_id, district_id, school_id, 'tamper', 'helper_killed', $2 FROM devices WHERE id = $1`, b, at)
+
+	type result struct {
+		Columns []map[string]any `json:"columns"`
+		Rows    []struct {
+			Dims   []map[string]string `json:"dims"`
+			Values []*float64          `json:"values"`
+		} `json:"rows"`
+		Total int `json:"total"`
+	}
+	scope := fmt.Sprintf("/api/analytics/query?level=region&id=%d", regionID)
+	day := today.Format("2006-01-02")
+
+	// 1) Snapshot: RAM kesimi + ikki ko'rsatkich
+	var r result
+	e.call("POST", scope, "", map[string]any{"metrics": []string{"devices", "online"}, "dimensions": []string{"ram_size"}}, 200, &r)
+	got := map[string][2]float64{}
+	for _, row := range r.Rows {
+		got[row.Dims[0]["label"]] = [2]float64{*row.Values[0], *row.Values[1]}
+	}
+	if got["5–8 GB"] != [2]float64{1, 1} || got["Noma'lum"] != [2]float64{1, 0} {
+		t.Fatalf("RAM kesimi: %+v", got)
+	}
+
+	// 2) Turli manbalar bitta jadvalda: kompyuter bo'yicha emas, hudud bo'yicha (code meta bilan)
+	e.call("POST", scope, "", map[string]any{
+		"metrics": []string{"devices", "uptime_hours", "app_hours", "alerts"}, "dimensions": []string{"region"}, "from": day, "to": day,
+	}, 200, &r)
+	if len(r.Rows) != 1 || r.Rows[0].Dims[0]["meta"] != "r"+e.suffix {
+		t.Fatalf("hudud kesimi: %+v", r.Rows)
+	}
+	v := r.Rows[0].Values
+	if *v[0] != 2 || *v[1] != 0.8 || *v[2] != 0.5 || *v[3] != 1 { // 50 daqiqa = 0.8 soat, 30 daqiqa = 0.5
+		t.Fatalf("qiymatlar: %v %v %v %v", *v[0], *v[1], *v[2], *v[3])
+	}
+
+	// 3) Kun soati bo'yicha faol kompyuterlar (xom uptime_samples) + filtr
+	e.call("POST", scope, "", map[string]any{
+		"metrics": []string{"active_devices"}, "dimensions": []string{"hour_of_day"}, "from": day, "to": day,
+		"filters": map[string][]string{"status": {"online"}},
+	}, 200, &r)
+	if len(r.Rows) != 1 || r.Rows[0].Dims[0]["key"] != "9" || *r.Rows[0].Values[0] != 1 {
+		t.Fatalf("soatlik: %+v", r.Rows)
+	}
+
+	// 4) Manbaga xos kesim va filtr qiymatlari
+	e.call("POST", scope, "", map[string]any{"metrics": []string{"alerts"}, "dimensions": []string{"alert_category", "day"}, "from": day, "to": day}, 200, &r)
+	if len(r.Rows) != 1 || r.Rows[0].Dims[0]["label"] != "Himoya buzilishi" || r.Rows[0].Dims[1]["key"] != day {
+		t.Fatalf("ogohlantirish kesimi: %+v", r.Rows)
+	}
+	var vals struct {
+		Items []map[string]string `json:"items"`
+	}
+	e.call("GET", fmt.Sprintf("/api/analytics/values?dim=cpu_model&level=region&id=%d", regionID), "", nil, 200, &vals)
+	if len(vals.Items) != 2 {
+		t.Fatalf("cpu qiymatlari: %+v", vals.Items)
+	}
+	// Katalogdagi har bir ko'rsatkich va har bir kesim SQL'i haqiqiy sxemada ishlashi kerak
+	var cat struct {
+		Sources []struct {
+			ID       string `json:"id"`
+			Snapshot bool   `json:"snapshot"`
+			Hourly   bool   `json:"hourly"`
+		} `json:"sources"`
+		Metrics []struct {
+			ID     string `json:"id"`
+			Source string `json:"source"`
+		} `json:"metrics"`
+		Dimensions []struct {
+			ID      string   `json:"id"`
+			Time    bool     `json:"time"`
+			Hour    bool     `json:"hour"`
+			Sources []string `json:"sources"`
+		} `json:"dimensions"`
+	}
+	e.call("GET", "/api/analytics/catalog", "", nil, 200, &cat)
+	first := map[string]string{}
+	for _, m := range cat.Metrics {
+		e.call("POST", scope, "", map[string]any{"metrics": []string{m.ID}, "from": day, "to": day}, 200, nil)
+		if first[m.Source] == "" {
+			first[m.Source] = m.ID
+		}
+	}
+	checked := 0
+	for _, d := range cat.Dimensions {
+		for _, src := range cat.Sources {
+			if (d.Time && src.Snapshot) || (d.Hour && !src.Hourly) || (len(d.Sources) > 0 && !slices.Contains(d.Sources, src.ID)) {
+				continue
+			}
+			req := map[string]any{"metrics": []string{first[src.ID]}, "dimensions": []string{d.ID}, "from": day, "to": day}
+			if !d.Time {
+				req["filters"] = map[string][]string{d.ID: {"x"}}
+			}
+			e.call("POST", scope, "", req, 200, nil)
+			checked++
+		}
+	}
+	if checked < len(cat.Dimensions) {
+		t.Fatalf("faqat %d kombinatsiya tekshirildi", checked)
+	}
+
+	// 5) Xato so'rovlar — 422, SQL ishga tushmaydi
+	e.call("POST", scope, "", map[string]any{"metrics": []string{"devices"}, "dimensions": []string{"day"}}, 422, nil)
+	e.call("POST", scope, "", map[string]any{"metrics": []string{"1; DROP TABLE devices"}}, 422, nil)
+
+	// 6) RBAC: boshqa viloyat foydalanuvchisi bu hududni ko'rmaydi, o'z doirasida esa 0 kompyuter
+	e.exec(`INSERT INTO regions (code, name) VALUES ($1, 'Boshqa viloyat')`, "o"+e.suffix)
+	hash, _ := auth.HashPassword("region-password-1")
+	e.exec(`INSERT INTO users (username, password_hash, role, region_id) SELECT $1, $2, 'region', id FROM regions WHERE code = $3`, "reg"+e.suffix, hash, "o"+e.suffix)
+	var login struct {
+		AccessToken string `json:"access_token"`
+	}
+	e.call("POST", "/api/auth/login", "", map[string]string{"username": "reg" + e.suffix, "password": "region-password-1"}, 200, &login)
+	e.call("POST", scope, login.AccessToken, map[string]any{"metrics": []string{"devices"}}, 403, nil)
+	e.call("POST", "/api/analytics/query", login.AccessToken, map[string]any{"metrics": []string{"devices"}}, 200, &r)
+	if len(r.Rows) != 1 || *r.Rows[0].Values[0] != 0 {
+		t.Fatalf("boshqa viloyat doirasi: %+v", r.Rows)
+	}
 }

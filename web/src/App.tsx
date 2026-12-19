@@ -1,12 +1,16 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth/AuthContext";
-import { Layout } from "./components/Layout";
+import { PageMetaProvider } from "./components/PageMeta";
+import { Shell } from "./components/Shell";
 import { TooltipProvider } from "./components/Tooltip";
 import { LiveStatusProvider } from "./hooks/LiveStatus";
-import { DashboardPage } from "./pages/DashboardPage";
+import { AlertsPage } from "./pages/AlertsPage";
+import { AnalyticsPage } from "./pages/analytics/AnalyticsPage";
 import { DevicePage } from "./pages/DevicePage";
 import { DevicesPage } from "./pages/DevicesPage";
+import { ExplorePage } from "./pages/ExplorePage";
 import { LoginPage } from "./pages/LoginPage";
+import { OverviewPage } from "./pages/OverviewPage";
 import { UpdatesPage } from "./pages/UpdatesPage";
 
 export function App() {
@@ -25,15 +29,20 @@ export function App() {
   return (
     <LiveStatusProvider>
       <TooltipProvider>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route index element={<DashboardPage />} />
-            <Route path="devices" element={<DevicesPage />} />
-            <Route path="devices/:id" element={<DevicePage />} />
-            {user.role === "republic" && <Route path="updates" element={<UpdatesPage />} />}
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
+        <PageMetaProvider>
+          <Routes>
+            <Route element={<Shell />}>
+              <Route index element={<OverviewPage />} />
+              <Route path="analytics" element={<AnalyticsPage />} />
+              <Route path="explore" element={<ExplorePage />} />
+              <Route path="devices" element={<DevicesPage />} />
+              <Route path="devices/:id" element={<DevicePage />} />
+              <Route path="alerts" element={<AlertsPage />} />
+              {user.role === "republic" && <Route path="updates" element={<UpdatesPage />} />}
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+          </Routes>
+        </PageMetaProvider>
       </TooltipProvider>
     </LiveStatusProvider>
   );

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, qs } from "../api/client";
 import type { AgentVersions, Release } from "../api/types";
 import { Card } from "../components/Card";
+import { usePageMeta } from "../components/PageMeta";
 import { useApi } from "../hooks/useApi";
 import { rangeQuery, useRange } from "../hooks/useRange";
 import { fmtBytes, fmtDateTime, fmtNumber } from "../lib/format";
@@ -15,6 +16,7 @@ const STEPS = [0, 1, 10, 50, 100]; // spec: bosqichma-bosqich 1% -> 10% -> 50% -
  * yoki muammo bo'lsa "To'xtatish" ni bosadi.
  */
 export function UpdatesPage() {
+  usePageMeta({ title: "Yangilanishlar", crumbs: [{ label: "Agent relizlari va bosqichma-bosqich tarqatish" }] });
   const releases = useApi<Release[]>("/api/updates/releases");
   const regions = useApi<{ level: string; items: { id: number; name: string }[] }>("/api/hierarchy/children?level=republic");
   const [range] = useRange("30d");
@@ -24,7 +26,7 @@ export function UpdatesPage() {
   return (
     <>
       <div className="page-head">
-        <h1>Agent yangilanishlari</h1>
+        <p>Yangi agent versiyasini avval kichik ulushga (1% → 10% → 50% → 100%) tarqating; muammo chiqsa — to'xtating.</p>
       </div>
 
       <Card title="Relizlar" loading={releases.loading} error={releases.error} empty={!releases.data?.length}>
