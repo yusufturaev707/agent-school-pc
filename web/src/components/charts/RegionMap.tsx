@@ -1,4 +1,4 @@
-import { UZ_REGIONS, UZ_VIEWBOX } from "../../assets/uzRegions";
+import { UZ_ATTRIBUTION, UZ_REGIONS, UZ_VIEWBOX } from "../../assets/uzRegions";
 import { TipRow, TipTitle, useTip } from "../Tooltip";
 import { SeqLegend } from "./Heatmap";
 import { seqBins } from "./palette";
@@ -96,7 +96,7 @@ export function RegionMap({
       </svg>
       <div className="row-between" style={{ marginTop: 8 }}>
         <SeqLegend min={min} max={max} format={format} />
-        <span className="map-attrib">Chegaralar: © OpenStreetMap contributors (ODbL), soddalashtirilgan</span>
+        <span className="map-attrib">{UZ_ATTRIBUTION}</span>
       </div>
       {unmatched.length > 0 && (
         <p className="muted small">Xaritada ko'rsatilmadi (kod mos emas): {unmatched.map((u) => u.name).join(", ")}</p>

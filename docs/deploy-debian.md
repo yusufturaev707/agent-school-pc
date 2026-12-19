@@ -177,7 +177,8 @@ Boshlang'ich ma'lumotlar: 14 ta viloyat va respublika darajasidagi `admin` foyda
 sudo -u school school-server seed -config /etc/school-server/config.yaml \
     -admin-password 'KAMIDA-10-BELGILI-PAROL'
 
-# Haqiqiy ro'yxat bilan (CSV ustunlari: region_code,district_code,district_name,school_code,school_name):
+# Haqiqiy ro'yxat bilan (CSV ustunlari: region_code,district_code,district_name,school_code,school_name
+#   va ixtiyoriy latitude,longitude — maktab xaritada aniq joyida turadi; district_code SOATO bo'lsa xaritaga avtomatik bog'lanadi):
 # sudo -u school school-server seed -config /etc/school-server/config.yaml \
 #     -admin-password '...' -schools-csv /path/schools.csv
 ```
@@ -228,6 +229,18 @@ Boshqa port ochilmaydi: Go server, PostgreSQL va Redis faqat `127.0.0.1` da ting
 ```bash
 cd /opt/agent-school-pc && ./deploy/update.sh
 ```
+
+`deploy/nginx.conf` o'zgargan bo'lsa (masalan, xarita uchun `gzip` va `.mjs` turi qo'shilgan), uni qo'lda qayta
+o'rnating — skript nginx sozlamasiga tegmaydi:
+
+```bash
+sudo cp /opt/agent-school-pc/deploy/nginx.conf /etc/nginx/sites-available/school
+sudo sed -i 's/monitoring.example.uz/SIZNING-DOMENINGIZ/' /etc/nginx/sites-available/school
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+> Certbot avval shu faylga HTTPS qatorlarini yozgan bo'lsa, nusxalashdan keyin `sudo certbot --nginx -d SIZNING-DOMENINGIZ --redirect`
+> ni qayta ishga tushiring (sertifikat qayta olinmaydi, faqat sozlama tiklanadi).
 
 `systemctl restart` paytida server to'g'ri to'xtaydi:
 

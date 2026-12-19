@@ -75,6 +75,12 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/analytics/query", s.user(s.analyticsQuery))
 	mux.HandleFunc("GET /api/analytics/values", s.user(s.analyticsValues))
 
+	// Xarita: bazadagi tumanlar, maktablar (koordinata) va kompyuterlar
+	mux.HandleFunc("GET /api/geo/districts", s.user(s.geoDistricts))
+	mux.HandleFunc("GET /api/geo/schools", s.user(s.geoSchools))
+	mux.HandleFunc("GET /api/geo/devices", s.user(s.geoDevices))
+	mux.HandleFunc("PUT /api/geo/schools/{id}/location", s.user(s.setSchoolLocation))
+
 	// Agent relizlari (staged rollout)
 	mux.HandleFunc("GET /api/updates/releases", s.user(s.listReleases))
 	mux.HandleFunc("POST /api/updates/releases", s.user(s.createRelease))

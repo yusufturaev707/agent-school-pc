@@ -34,7 +34,11 @@ export function Shell() {
   const user = useUser();
   const { logout } = useAuth();
   const [theme, toggleTheme] = useTheme();
-  const [rail, setRail] = useState(() => localStorage.getItem(RAIL_KEY) === "1");
+  // Tanlov saqlanmagan bo'lsa: tor ekranda (noutbuk) menyu yig'ilgan holatda boshlanadi
+  const [rail, setRail] = useState(() => {
+    const saved = localStorage.getItem(RAIL_KEY);
+    return saved === null ? window.innerWidth < 1500 : saved === "1";
+  });
   const [open, setOpen] = useState(false); // mobil: modal panel
   const location = useLocation();
   const meta = useCurrentPageMeta();
@@ -68,7 +72,8 @@ export function Shell() {
     {
       title: "Tuzilma",
       items: [
-        { to: "/explore", label: EXPLORE_LABEL[user.role], icon: user.role === "republic" ? "map" : "school" },
+        { to: "/map", label: "Xarita", hint: "2D / 3D, maktablar", icon: "map" },
+        { to: "/explore", label: EXPLORE_LABEL[user.role], icon: user.role === "republic" ? "grid" : "school" },
         { to: "/devices", label: "Kompyuterlar", icon: "monitor", count: total ?? undefined },
       ],
     },
@@ -246,7 +251,8 @@ interface SearchHit {
 const PAGES: { title: string; to: string; words: string }[] = [
   { title: "Umumiy panel", to: "/", words: "umumiy panel bosh dashboard" },
   { title: "Tahlil — hisobot konstruktori", to: "/analytics", words: "tahlil hisobot statistika konstruktor analytics" },
-  { title: "Hududlar va maktablar", to: "/explore", words: "hudud viloyat tuman maktab xarita" },
+  { title: "Xarita (2D / 3D)", to: "/map", words: "xarita map 3d hudud viloyat tuman maktab joylashuv" },
+  { title: "Hududlar va maktablar", to: "/explore", words: "hudud viloyat tuman maktab jadval" },
   { title: "Kompyuterlar ro'yxati", to: "/devices", words: "kompyuter ro'yxat qurilma" },
   { title: "Ogohlantirishlar", to: "/alerts", words: "ogohlantirish xavf alert tamper hardware" },
   { title: "Agent yangilanishlari", to: "/updates", words: "yangilanish versiya reliz rollout" },

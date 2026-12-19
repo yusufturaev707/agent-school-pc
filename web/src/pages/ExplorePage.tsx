@@ -1,11 +1,9 @@
-import { useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { useAnalytics } from "../api/analytics";
+import { lazy, Suspense, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { qs } from "../api/client";
 import type { Level, NodeInfo, Summary } from "../api/types";
 import { Card } from "../components/Card";
 import { SplitBar } from "../components/charts/SplitBar";
-import { RegionMap } from "../components/charts/RegionMap";
 import { DeviceTable } from "../components/DeviceTable";
 import { Ic } from "../components/Icon";
 import { usePageMeta } from "../components/PageMeta";
@@ -16,8 +14,11 @@ import { useApi } from "../hooks/useApi";
 import { useReloadOnLive } from "../hooks/LiveStatus";
 import { rangeQuery, useRange } from "../hooks/useRange";
 import { downloadCsv } from "../lib/csv";
-import { fmtDuration, fmtNumber, fmtPercent, fmtUnit, isoDay } from "../lib/format";
+import { fmtDuration, fmtNumber, fmtPercent, isoDay } from "../lib/format";
 import { addDays } from "../lib/range";
+
+// MapLibre faqat xarita ko'rinadigan bo'lganda yuklanadi
+const GeoMap = lazy(() => import("../components/map/GeoMap"));
 
 const CHILD_TITLE: Record<Level, string> = { republic: "", region: "Viloyatlar", district: "Tumanlar", school: "Maktablar" };
 
@@ -28,6 +29,8 @@ const MAP_METRICS: { key: MapMetric; label: string; unit: string }[] = [
   { key: "avg_uptime_hours", label: "Ish vaqti", unit: "hours" },
   { key: "alerts", label: "Ogohlantirish", unit: "count" },
 ];
+// Xarita afsonasida to'liq nom
+const METRIC_TITLE: Record<MapMetric, string> = { online_pct: "Onlayn ulushi", devices: "Kompyuterlar soni", avg_uptime_hours: "O'rtacha ish vaqti (kuniga)", alerts: "Ogohlantirishlar" };
 
 /**
  * Tuzilma bo'yicha ko'rish: respublika -> viloyat -> tuman -> maktab -> kompyuterlar.
@@ -46,9 +49,9 @@ export function ExplorePage() {
 
   const level = node.data?.level;
   const [mapMetric, setMapMetric] = useState<MapMetric>("online_pct");
+  const [mapMode, setMapMode] = useState<"2d" | "3d">("2d");
   const from = isoDay(range.from);
   const to = isoDay(addDays(range.to, -1));
-  const map = useAnalytics(level === "republic" ? { metrics: [mapMetric], dimensions: ["region"], from, to } : null, scope);
 
   usePageMeta({
     title: node.data?.name ?? "Tuzilma",
@@ -83,19 +86,39 @@ export function ExplorePage() {
         </div>
       )}
 
-      {level === "republic" && (
+      {level && (
         <Card
-          title="Hududlar xaritasi"
-          subtitle="Ko'rsatkichni tanlang; hududni bosing — ichkariga"
-          loading={map.loading}
-          error={map.error}
-          actions={<Segmented small value={mapMetric} options={MAP_METRICS} onChange={setMapMetric} label="Xarita ko'rsatkichi" />}
+          title={level === "republic" ? "Hududlar xaritasi" : level === "school" ? "Maktab xaritada" : `${node.data?.name ?? ""} xaritada`}
+          subtitle={level === "school" ? "Kompyuterlar maktab nuqtasi atrofida ko'rsatiladi" : "Hududni bosing — ichkariga. Kattalashtirish: Ctrl + g'ildirak"}
+          actions={
+            <>
+              <Segmented small value={mapMetric} options={MAP_METRICS} onChange={setMapMetric} label="Xarita ko'rsatkichi" />
+              <Segmented small value={mapMode} options={[{ key: "2d", label: "2D" }, { key: "3d", label: "3D" }]} onChange={setMapMode} label="2D yoki 3D" />
+              <Link className="btn-ghost btn btn-sm" to={`/map${qs({ level: level === "republic" ? undefined : level, id: scope.id, metric: mapMetric, mode: mapMode === "3d" ? "3d" : undefined, range: range.key })}`}>
+                <Ic name="external" size="xs" /> To'liq xarita
+              </Link>
+            </>
+          }
         >
-          <RegionMap
-            data={(map.data?.rows ?? []).map((r) => ({ code: r.dims[0].meta ?? "", id: r.dims[0].key, name: r.dims[0].label, value: r.values[0] }))}
-            format={(v) => fmtUnit(v, mm.unit)}
-            onSelect={(id) => navigate(`/explore${qs({ level: "region", id, range: range.key })}`)}
-          />
+          <Suspense fallback={<div className="geomap geomap--embed geomap--loading">Xarita yuklanmoqda…</div>}>
+            <GeoMap
+              className="geomap--embed"
+              embedded
+              focus={{ level, id: scope.id }}
+              metric={{ id: mm.key, label: METRIC_TITLE[mm.key], unit: mm.unit }}
+              from={from}
+              to={to}
+              mode={mapMode}
+              layers={{ districts: level !== "republic", schools: level === "district" || level === "school", devices: level === "school" }}
+              onSelect={(s) => {
+                if (!s) return;
+                if (s.kind === "region") navigate(`/explore${qs({ level: "region", id: s.id, range: range.key })}`);
+                else if (s.kind === "district") navigate(`/explore${qs({ level: "district", id: s.id, range: range.key })}`);
+                else if (s.kind === "school") navigate(`/explore${qs({ level: "school", id: s.school.id, range: range.key })}`);
+                else navigate(`/devices/${s.device.id}`);
+              }}
+            />
+          </Suspense>
         </Card>
       )}
 

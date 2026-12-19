@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -22,7 +23,12 @@ import (
 // Haqiqiy tuman va maktablar ro'yxati rasmiy manbadan CSV orqali import qilinadi (-schools-csv).
 // CSV formati (sarlavha bilan, UTF-8):
 //
-//	region_code,district_code,district_name,school_code,school_name
+//	region_code,district_code,district_name,school_code,school_name[,latitude,longitude]
+//
+// latitude/longitude ixtiyoriy (WGS84, masalan 41.311081 va 69.240562) — maktab xaritada
+// shu nuqtada ko'rsatiladi. Bo'sh qoldirilsa, joylashuvni keyin admin paneldan belgilash mumkin.
+// district_code sifatida SOATO kodi (masalan 1703202) ishlatilsa, tuman xaritadagi chegaraga
+// avtomatik bog'lanadi; aks holda tuman nomi bo'yicha moslanadi ("Asaka tumani", "Andijon shahri").
 //
 // CSV berilmasa — har viloyatga 2 ta tuman, har tumanga 3 ta namunaviy maktab (sinov uchun).
 
@@ -83,7 +89,7 @@ func seed(args []string) error {
 		}
 
 		if *schoolsCSV != "" {
-			if err := importCSV(ctx, q, regionByCode, *schoolsCSV); err != nil {
+			if err := importCSV(ctx, tx, q, regionByCode, *schoolsCSV); err != nil {
 				return err
 			}
 		} else if err := demoSchools(ctx, q, codes); err != nil {
@@ -122,7 +128,7 @@ func demoSchools(ctx context.Context, q *db.Queries, regions []db.ListRegionCode
 	return nil
 }
 
-func importCSV(ctx context.Context, q *db.Queries, regionByCode map[string]int16, path string) error {
+func importCSV(ctx context.Context, tx pgx.Tx, q *db.Queries, regionByCode map[string]int16, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -166,8 +172,40 @@ func importCSV(ctx context.Context, q *db.Queries, regionByCode map[string]int16
 		}); err != nil {
 			return err
 		}
+		lat, lon, err := csvLocation(rec, col)
+		if err != nil {
+			return fmt.Errorf("%d-qator: %w", n+2, err)
+		}
+		if lat != nil {
+			if _, err := tx.Exec(ctx, `UPDATE schools SET latitude = $3, longitude = $4 WHERE district_id = $1 AND code = $2`,
+				districtID, rec[col["school_code"]], *lat, *lon); err != nil {
+				return err
+			}
+		}
 		n++
 	}
 	fmt.Printf("CSV'dan %d ta maktab import qilindi\n", n)
 	return nil
+}
+
+// csvLocation — ixtiyoriy latitude/longitude ustunlari. Ikkalasi ham bo'sh bo'lsa — nil.
+func csvLocation(rec []string, col map[string]int) (lat, lon *float64, err error) {
+	li, ok1 := col["latitude"]
+	oi, ok2 := col["longitude"]
+	if !ok1 || !ok2 || li >= len(rec) || oi >= len(rec) {
+		return nil, nil, nil
+	}
+	a, b := strings.TrimSpace(rec[li]), strings.TrimSpace(rec[oi])
+	if a == "" && b == "" {
+		return nil, nil, nil
+	}
+	la, err1 := strconv.ParseFloat(strings.ReplaceAll(a, ",", "."), 64)
+	lo, err2 := strconv.ParseFloat(strings.ReplaceAll(b, ",", "."), 64)
+	if err1 != nil || err2 != nil {
+		return nil, nil, fmt.Errorf("latitude/longitude son bo'lishi kerak: %q, %q", a, b)
+	}
+	if la < 37 || la > 46 || lo < 55 || lo > 74 {
+		return nil, nil, fmt.Errorf("koordinata O'zbekistondan tashqarida (kenglik 37–46, uzunlik 55–74): %v, %v", la, lo)
+	}
+	return &la, &lo, nil
 }

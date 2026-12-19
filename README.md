@@ -61,10 +61,13 @@ Server paketlari:
 ## Admin panel
 
 Dizayn — Material Design 3 uslubida, yorug' va qorong'i mavzu (o'ng yuqorida almashtiriladi, tanlov eslab qolinadi).
+Telefon (390px) dan 4K / keng (3440px) monitorgacha moslashadi: shrift va oraliqlar ekran kengligiga qarab silliq
+kattalashadi (`rem` + `clamp`), 1500px dan tor ekranda yon menyu ixcham holatda ochiladi.
 Tashqi CDN, shrift yoki xarita serveri ishlatilmaydi — ichki tarmoqda ham to'liq ishlaydi.
 
 | Bo'lim | Nima bor |
 |---|---|
+| Xarita | O'zbekiston: viloyat, tuman, maktab, kompyuter; 2D / 3D; qatlamlarni yoqish-o'chirish (pastda) |
 | Umumiy panel | hozir onlayn (jonli), KPI, bugungi va kechagi soatlik faollik, hududlar xaritasi va reytingi, dasturlar, OS, salomatlik, jonli lenta |
 | Tahlil | **hisobot konstruktori** — istalgan ko'rsatkichni istalgan kesimda (pastda) |
 | Hududlar | respublika → viloyat → tuman → maktab → kompyuterlar; xarita, saralanadigan jadval, CSV |
@@ -96,8 +99,27 @@ Admin panel uni avtomatik ko'radi (frontendni o'zgartirish shart emas). SQL'ga f
 foydalanuvchi qiymatlari doim `$1, $2 ...` parametrlari orqali — SQL injection mumkin emas.
 `go test ./internal/server/e2e` katalogdagi har bir ko'rsatkich va kesim SQL'ini haqiqiy bazada tekshiradi.
 
-Xarita chegaralari: © OpenStreetMap contributors (ODbL), soddalashtirilgan ([`web/src/assets/uzRegions.ts`](web/src/assets/uzRegions.ts)).
-Bazadagi hudud kodlari (`andijon`, `toshkent` ...) xaritadagi ID'larga [`RegionMap.tsx`](web/src/components/charts/RegionMap.tsx) da moslanadi.
+### Xarita
+
+`/map` sahifasi (va "Hududlar" ichidagi kichik xarita) — [MapLibre GL](https://maplibre.org) (BSD-3), internetsiz ishlaydi:
+chegaralar `web/public/geo/*.json` da (14 viloyat, 199 tuman), tashqi tile/shrift serveri kerak emas.
+
+- **Qatlamlar:** tumanlar, maktablar, kompyuterlar — panelda yoqib-o'chiriladi (URL'da saqlanadi: `?layers=dsc`).
+  Kompyuterlar yaqinlashganda (≈ shahar masshtabi) ko'rinadi — ekrandagi maktablarniki yuklanadi.
+- **Rang:** hudud — tanlangan ko'rsatkich (onlayn ulushi, ish soati, ogohlantirish ...); maktab — kompyuterlarining
+  onlayn ulushi (yashil ≥ 80%, sariq 40–80%, qizil < 40%, kulrang — kompyuter yo'q).
+- **2D / 3D:** 3D'da hudud balandligi ko'rsatkichga, maktab ustuni kompyuterlar soniga mutanosib.
+- **Maktab joylashuvi:** maktabni bosing → "Joylashuvni belgilash" → xaritada nuqtani bosing. Ommaviy: seed CSV'ga
+  `latitude,longitude` ustunlarini qo'shing. Koordinatasi yo'q maktablar tuman markazi atrofida **taxminiy**
+  (ichi bo'sh doira) ko'rsatiladi.
+- **Tumanni bog'lash:** bazadagi `districts.code` SOATO kodi (`1703202` yoki `03202`) bo'lsa — avtomatik;
+  aks holda nomi bo'yicha ("Asaka tumani", "Andijon shahri"). Bog'lanmaganlari panelda ko'rsatiladi.
+
+API: `GET /api/geo/districts`, `GET /api/geo/schools`, `GET /api/geo/devices?school=1,2`,
+`PUT /api/geo/schools/{id}/location` (`{"latitude":..,"longitude":..}`, ikkalasi `null` — o'chirish). Hammasi doira bilan cheklanadi.
+
+Chegaralar: OCHA / HDX COD-AB Uzbekistan (CC BY-IGO), soddalashtirilgan. Bu ma'lumot tuman chegaralarini
+rasmiy tasdiqlamaydi — faqat statistikani ko'rsatish uchun.
 
 ## Serverga o'rnatish
 

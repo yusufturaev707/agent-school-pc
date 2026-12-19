@@ -1,0 +1,951 @@
+import "maplibre-gl/dist/maplibre-gl.css";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import {
+  AttributionControl,
+  FullscreenControl,
+  type GeoJSONSource,
+  Map as MapLibre,
+  type MapGeoJSONFeature,
+  type MapMouseEvent,
+  NavigationControl,
+  ScaleControl,
+  setWorkerUrl,
+  type ExpressionSpecification,
+} from "maplibre-gl";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useAnalytics } from "../../api/analytics";
+import {
+  type BBox,
+  type DistrictProps,
+  type GeoBoundaries,
+  type GeoDevice,
+  type GeoDistrict,
+  type GeoSchool,
+  type RegionProps,
+  fetchGeoDevices,
+  fetchGeoDistricts,
+  fetchGeoSchools,
+  loadBoundaries,
+  matchDistricts,
+} from "../../api/geo";
+import type { Level } from "../../api/types";
+import { fmtNumber, fmtPercent, fmtUnit } from "../../lib/format";
+import { geoIdFor } from "../charts/RegionMap";
+import { SeqLegend } from "../charts/Heatmap";
+import { seqBins } from "../charts/palette";
+import { STATUS_META } from "../Status";
+
+setWorkerUrl(workerUrl);
+
+/*
+ * O'zbekiston xaritasi (MapLibre GL, WebGL). Tashqi xarita serveri, shrift yoki tayl ishlatilmaydi —
+ * faqat admin panel bilan birga keladigan chegaralar (public/geo) va API ma'lumotlari.
+ *
+ * Qatlamlar:   viloyatlar / tumanlar (tanlangan ko'rsatkich bo'yicha rang; 3D'da — balandlik ham),
+ *              maktablar (kompyuterlarining hozirgi holati), kompyuterlar (yaqinlashtirilganda).
+ * Koordinatasi kiritilmagan maktab tuman markazi atrofida "taxminiy" (bo'sh doira) ko'rsatiladi.
+ */
+
+export interface MapFocus {
+  level: Level;
+  /** viloyat yoki tuman ID'si (bazadagi) */
+  id?: number | string | null;
+}
+
+export type MapSelection =
+  | { kind: "region"; id: string; name: string; value: number | null }
+  | { kind: "district"; id: number; name: string; value: number | null }
+  | { kind: "school"; school: GeoSchool; approx: boolean }
+  | { kind: "device"; device: GeoDevice; school?: GeoSchool };
+
+export interface MapLayers {
+  districts: boolean;
+  schools: boolean;
+  devices: boolean;
+}
+
+export interface MapInfo {
+  unmatched: GeoDistrict[];
+  schools: number;
+  approx: number;
+  hidden: number;
+}
+
+export interface GeoMapProps {
+  focus: MapFocus;
+  metric: { id: string; label: string; unit: string };
+  from: string;
+  to: string;
+  layers: MapLayers;
+  mode: "2d" | "3d";
+  className?: string;
+  /** Sahifada (Tuzilma) — g'ildirak bilan sahifa aylanadi, xarita Ctrl + g'ildirak bilan */
+  embedded?: boolean;
+  selected?: MapSelection | null;
+  onSelect?: (s: MapSelection | null) => void;
+  /** Joylashuvni belgilash rejimi: xaritani bosish nuqtani tanlaydi */
+  picking?: ((lng: number, lat: number) => void) | null;
+  reloadKey?: number;
+  onInfo?: (info: MapInfo) => void;
+  /** Chap tomondagi panel kengligi (xaritani markazlashda hisobga olinadi) */
+  padLeft?: number;
+}
+
+type Colors = ReturnType<typeof readColors>;
+function readColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (name: string) => cs.getPropertyValue(name).trim();
+  return {
+    seq5: [v("--seq-1"), v("--seq-3"), v("--seq-4"), v("--seq-5"), v("--seq-7")],
+    bg: v("--surface-1"),
+    land: v("--surface"),
+    noData: v("--surface-2"),
+    line: v("--outline-variant"),
+    lineStrong: v("--outline"),
+    ink: v("--on-surface"),
+    primary: v("--primary"),
+    good: v("--status-good"),
+    warning: v("--status-warning"),
+    critical: v("--status-critical"),
+    off: v("--state-off"),
+  };
+}
+
+const UZ_BOUNDS: BBox = [55.9, 37.1, 73.2, 45.6];
+const AREA_H = { region: 90_000, district: 28_000 }; // 3D balandligi (m), eng katta qiymat uchun
+
+/** Maktab holati: kompyuterlarining qancha qismi onlayn (xaritadagi rang). */
+export type SchoolState = "good" | "warning" | "critical" | "none";
+export const SCHOOL_STATE: Record<SchoolState, { label: string; color: string }> = {
+  good: { label: "Ko'pi onlayn (80% va ko'p)", color: "var(--status-good)" },
+  warning: { label: "Qisman onlayn (40–80%)", color: "var(--status-warning)" },
+  critical: { label: "Kam onlayn (40% dan kam)", color: "var(--status-critical)" },
+  none: { label: "Kompyuter yo'q", color: "var(--state-off)" },
+};
+export function schoolState(s: GeoSchool): SchoolState {
+  if (!s.devices) return "none";
+  const share = s.online / s.devices;
+  return share >= 0.8 ? "good" : share >= 0.4 ? "warning" : "critical";
+}
+
+const shortName = (name: string) =>
+  name
+    .replace(/^Toshkent viloyati$/, "Toshkent vil.")
+    .replace(/ viloyati$/, "")
+    .replace(/ Respublikasi$/, " R.")
+    .replace(/ tumani$/, "")
+    .replace(/ shahri$/, " sh.");
+
+const geomBox = (b: BBox): [[number, number], [number, number]] => [
+  [b[0], b[1]],
+  [b[2], b[3]],
+];
+
+interface Placed {
+  school: GeoSchool;
+  lng: number;
+  lat: number;
+  approx: boolean;
+}
+
+/** Maktab nuqtalari: haqiqiy koordinata yoki tuman markazi atrofida "kungaboqar" joylashuvi. */
+function placeSchools(schools: GeoSchool[], toGeo: Map<number, string>, districts: Map<string, DistrictProps>): { placed: Placed[]; hidden: number } {
+  const byDistrict = new Map<number, number>();
+  const placed: Placed[] = [];
+  let hidden = 0;
+  for (const s of schools) {
+    if (s.latitude !== null && s.longitude !== null) {
+      placed.push({ school: s, lng: s.longitude, lat: s.latitude, approx: false });
+      continue;
+    }
+    const g = toGeo.get(s.district_id);
+    const d = g ? districts.get(g) : undefined;
+    if (!d) {
+      hidden++;
+      continue;
+    }
+    const i = byDistrict.get(s.district_id) ?? 0;
+    byDistrict.set(s.district_id, i + 1);
+    const r = 0.006 * Math.sqrt(i + 0.5); // ~0.7 km qadam
+    const a = i * 2.39996; // oltin burchak
+    placed.push({ school: s, lng: d.lx + (r * Math.cos(a)) / Math.cos((d.ly * Math.PI) / 180), lat: d.ly + r * Math.sin(a), approx: true });
+  }
+  return { placed, hidden };
+}
+
+/** Kompyuterlar maktab nuqtasi atrofida (alohida koordinatasi yo'q). */
+function deviceOffset(i: number, lat: number): [number, number] {
+  const r = 0.00022 * Math.sqrt(i + 1);
+  const a = i * 2.39996;
+  return [(r * Math.cos(a)) / Math.cos((lat * Math.PI) / 180), r * Math.sin(a)];
+}
+
+function squareAround(lng: number, lat: number, half: number) {
+  const dx = half / Math.cos((lat * Math.PI) / 180);
+  return [
+    [
+      [lng - dx, lat - half],
+      [lng + dx, lat - half],
+      [lng + dx, lat + half],
+      [lng - dx, lat + half],
+      [lng - dx, lat - half],
+    ],
+  ];
+}
+
+interface Label {
+  key: string;
+  lng: number;
+  lat: number;
+  title: string;
+  value?: string;
+  prio: number;
+  kind: "area" | "school";
+}
+
+export default function GeoMap(props: GeoMapProps) {
+  const { focus, metric, from, to, layers, mode, embedded, onSelect, picking, reloadKey = 0, onInfo, selected, padLeft = 0 } = props;
+  const box = useRef<HTMLDivElement>(null);
+  const labelsBox = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MapLibre | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [geo, setGeo] = useState<GeoBoundaries | null>(null);
+  const [dbDistricts, setDbDistricts] = useState<GeoDistrict[] | null>(null);
+  const [schools, setSchools] = useState<GeoSchool[] | null>(null);
+  const [devices, setDevices] = useState<Map<number, GeoDevice[]>>(new Map());
+  const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode } | null>(null);
+  const [zoom, setZoom] = useState(5);
+  const [viewTick, setViewTick] = useState(0);
+  const [boxWidth, setBoxWidth] = useState(0); // konteyner kengligi o'zgarsa — fokusga qayta moslaymiz // yaqinlashtirilganda: ko'rinadigan maktablar nomi uchun
+  const [colors, setColors] = useState<Colors>(readColors);
+
+  const areaLevel: "region" | "district" = layers.districts || focus.level !== "republic" ? "district" : "region";
+  const focusScope = focus.level === "republic" ? {} : { level: focus.level, id: focus.id };
+
+  // ---------------------------------------------------------------- ma'lumotlar
+  useEffect(() => {
+    loadBoundaries().then(setGeo, (e: Error) => setError(e.message));
+  }, []);
+  useEffect(() => {
+    fetchGeoDistricts().then(setDbDistricts, (e: Error) => setError(e.message));
+  }, [reloadKey]);
+  const schoolScopeKey = JSON.stringify(focusScope);
+  useEffect(() => {
+    if (!layers.schools && !layers.devices) return;
+    let alive = true;
+    fetchGeoSchools(JSON.parse(schoolScopeKey)).then(
+      (r) => alive && setSchools(r.items),
+      (e: Error) => alive && setError(e.message),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [schoolScopeKey, layers.schools, layers.devices, reloadKey]);
+
+  const regionVals = useAnalytics({ metrics: [metric.id], dimensions: ["region"], from, to }, {}, reloadKey);
+  // Tuman (yoki maktab) tanlanganda qiymatlar butun viloyat bo'yicha olinadi — qo'shnilar bilan taqqoslash uchun
+  const focusDistrictId =
+    focus.level === "district" ? Number(focus.id) : focus.level === "school" ? schools?.find((x) => String(x.id) === String(focus.id))?.district_id : undefined;
+  const parentRegion = focusDistrictId !== undefined ? dbDistricts?.find((d) => d.id === focusDistrictId)?.region_id : undefined;
+  const valuesScope = focus.level === "district" || focus.level === "school" ? (parentRegion !== undefined ? { level: "region", id: parentRegion } : null) : focusScope;
+  const districtVals = useAnalytics(areaLevel === "district" && valuesScope ? { metrics: [metric.id], dimensions: ["district"], from, to } : null, valuesScope ?? {}, reloadKey);
+
+  const districtsById = useMemo(() => new Map((geo?.districts.features ?? []).map((f) => [f.properties.id, f.properties])), [geo]);
+  const regionsById = useMemo(() => new Map((geo?.regions.features ?? []).map((f) => [f.properties.id, f.properties])), [geo]);
+  const match = useMemo(() => (geo && dbDistricts ? matchDistricts(geo.districts, dbDistricts, geoIdFor) : null), [geo, dbDistricts]);
+
+  /** Fokusdagi viloyat (xarita ID) — tuman fokusida ham uning viloyati */
+  const focusRegionGeo = useMemo(() => {
+    if (focus.level === "region") {
+      const code = regionVals.data?.rows.find((r) => r.dims[0].key === String(focus.id))?.dims[0].meta;
+      const fromDistricts = dbDistricts?.find((d) => String(d.region_id) === String(focus.id))?.region_code;
+      return geoIdFor(code ?? fromDistricts);
+    }
+    if (focusDistrictId !== undefined && match) {
+      const g = match.toGeo.get(focusDistrictId);
+      return g ? districtsById.get(g)?.region : undefined;
+    }
+    return undefined;
+  }, [focus.level, focus.id, regionVals.data, dbDistricts, match, districtsById, focusDistrictId]);
+  const focusDistrictGeo = focusDistrictId !== undefined && match ? match.toGeo.get(focusDistrictId) : undefined;
+
+  /** Hudud qiymatlari: xarita ID -> qiymat */
+  const areaValues = useMemo(() => {
+    const m = new Map<string, { value: number | null; dbId: string; name: string }>();
+    if (areaLevel === "region") {
+      regionVals.data?.rows.forEach((r) => {
+        const g = geoIdFor(r.dims[0].meta);
+        if (g) m.set(g, { value: r.values[0], dbId: r.dims[0].key, name: r.dims[0].label });
+      });
+    } else if (match) {
+      districtVals.data?.rows.forEach((r) => {
+        const g = match.toGeo.get(Number(r.dims[0].key));
+        if (g) m.set(g, { value: r.values[0], dbId: r.dims[0].key, name: r.dims[0].label });
+      });
+    }
+    return m;
+  }, [areaLevel, regionVals.data, districtVals.data, match]);
+
+  /** Rang shkalasi faqat ko'rinadigan (fokusdagi) hududlar bo'yicha */
+  const inFocus = useMemo(() => {
+    return (geoId: string) => {
+      if (areaLevel === "region") return true;
+      const d = districtsById.get(geoId);
+      if (!d) return false;
+      if (focusDistrictGeo) return geoId === focusDistrictGeo;
+      if (focusRegionGeo) return d.region === focusRegionGeo;
+      return true;
+    };
+  }, [areaLevel, districtsById, focusDistrictGeo, focusRegionGeo]);
+
+  const scale = useMemo(() => {
+    const vals = [...areaValues.entries()].filter(([g, v]) => v.value !== null && (focusDistrictGeo ? districtsById.get(g)?.region === districtsById.get(focusDistrictGeo)?.region : inFocus(g))).map(([, v]) => v.value!);
+    const min = Math.min(...vals, metric.unit === "percent" ? Infinity : 0);
+    const max = Math.max(...vals, 0);
+    return { min: Number.isFinite(min) ? min : 0, max, has: vals.length > 0 };
+  }, [areaValues, inFocus, focusDistrictGeo, districtsById, metric.unit]);
+
+  /** 3D balandlik (m): hudud qiymatiga mutanosib; fokusdan tashqaridagilar — past */
+  const areaHeights = useMemo(() => {
+    const m = new Map<string, number>();
+    const span = scale.max - scale.min || 1;
+    for (const [id, v] of areaValues) {
+      if (v.value === null || !inFocus(id)) continue;
+      m.set(id, 1500 + ((v.value - scale.min) / span) * AREA_H[areaLevel]);
+    }
+    return m;
+  }, [areaValues, scale, inFocus, areaLevel]);
+
+  const placed = useMemo(() => (schools && match && geo ? placeSchools(schools, match.toGeo, districtsById) : null), [schools, match, geo, districtsById]);
+  const schoolById = useMemo(() => new Map((placed?.placed ?? []).map((p) => [p.school.id, p])), [placed]);
+
+  useEffect(() => {
+    if (!onInfo || !match) return;
+    onInfo({ unmatched: match.unmatched, schools: placed?.placed.length ?? 0, approx: placed?.placed.filter((p) => p.approx).length ?? 0, hidden: placed?.hidden ?? 0 });
+  }, [onInfo, match, placed]);
+
+  // ---------------------------------------------------------------- xarita yaratish
+  useEffect(() => {
+    if (!box.current) return;
+    const map = new MapLibre({
+      container: box.current,
+      style: { version: 8, sources: {}, layers: [{ id: "bg", type: "background", paint: { "background-color": readColors().bg } }] },
+      bounds: geomBox(UZ_BOUNDS),
+      fitBoundsOptions: { padding: 24 },
+      // keng chegara: tor/baland ekranda (telefon) ham butun respublika sig'adigan masshtab bo'lsin
+      maxBounds: [
+        [25, 12],
+        [105, 62],
+      ],
+      minZoom: 3, // tor ekranda (telefon) ham butun respublika sig'sin
+      maxZoom: 18,
+      maxPitch: 70,
+      attributionControl: false,
+      cooperativeGestures: embedded,
+      dragRotate: true,
+      locale: {
+        "NavigationControl.ZoomIn": "Yaqinlashtirish",
+        "NavigationControl.ZoomOut": "Uzoqlashtirish",
+        "NavigationControl.ResetBearing": "Shimolga qaytarish (bosib suring — burish)",
+        "FullscreenControl.Enter": "To'liq ekran",
+        "FullscreenControl.Exit": "To'liq ekrandan chiqish",
+        "AttributionControl.ToggleAttribution": "Manba",
+        "CooperativeGesturesHandler.WindowsHelpText": "Xaritani kattalashtirish: Ctrl + g'ildirak",
+        "CooperativeGesturesHandler.MacHelpText": "Xaritani kattalashtirish: ⌘ + g'ildirak",
+        "CooperativeGesturesHandler.MobileHelpText": "Xaritani surish uchun ikki barmoq bilan",
+        "ScaleControl.Kilometers": "km",
+        "ScaleControl.Meters": "m",
+      },
+    });
+    map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
+    map.addControl(new FullscreenControl({ container: box.current.parentElement ?? undefined }), "top-right");
+    map.addControl(new ScaleControl({ unit: "metric" }), "bottom-right");
+    map.on("load", () => setReady(true));
+    map.on("moveend", () => {
+      const z = map.getZoom();
+      setZoom(z);
+      if (z >= 12.5) setViewTick((t) => t + 1);
+    });
+    mapRef.current = map;
+    if (import.meta.env.DEV) (window as unknown as { __geomap?: MapLibre }).__geomap = map; // brauzer konsolida tekshirish uchun
+    const ro = new ResizeObserver((entries) => {
+      map.resize();
+      setBoxWidth(Math.round(entries[0].contentRect.width / 40) * 40);
+    });
+    ro.observe(box.current);
+    // Mavzu almashsa — ranglarni qayta o'qiymiz
+    const mo = new MutationObserver(() => setColors(readColors()));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+      map.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Chegaralar manbalari va qatlamlari — bir marta
+  const [layersReady, setLayersReady] = useState(false);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !geo || layersReady) return;
+    const c = readColors();
+    map.addControl(new AttributionControl({ compact: true, customAttribution: geo.attribution }), "bottom-right");
+    map.addSource("country", { type: "geojson", data: geo.country as never });
+    map.addSource("regions", { type: "geojson", data: geo.regions as never, promoteId: "id" });
+    map.addSource("districts", { type: "geojson", data: geo.districts as never, promoteId: "id" });
+    const empty = { type: "FeatureCollection", features: [] } as never;
+    map.addSource("schools", { type: "geojson", data: empty, promoteId: "sid" });
+    map.addSource("school-cols", { type: "geojson", data: empty });
+    map.addSource("devices", { type: "geojson", data: empty });
+    map.addSource("sel", { type: "geojson", data: empty });
+
+    const dim = ["boolean", ["feature-state", "out"], false] as ExpressionSpecification;
+    const hover = ["boolean", ["feature-state", "hover"], false] as ExpressionSpecification;
+
+    map.addLayer({ id: "country-fill", type: "fill", source: "country", paint: { "fill-color": c.land } });
+    for (const src of ["regions", "districts"] as const) {
+      map.addLayer({
+        id: `${src}-fill`,
+        type: "fill",
+        source: src,
+        layout: { visibility: "none" },
+        paint: {
+          "fill-color": c.noData,
+          // yaqinlashganda (maktab va kompyuterlar ko'rinadigan masshtab) rang xiralashadi
+          "fill-opacity": ["interpolate", ["linear"], ["zoom"], 10, ["case", dim, 0.35, hover, 1, 0.92], 14, ["case", dim, 0.12, 0.28]] as ExpressionSpecification,
+        },
+      });
+      map.addLayer({
+        id: `${src}-ext`,
+        type: "fill-extrusion",
+        source: src,
+        layout: { visibility: "none" },
+        paint: {
+          "fill-extrusion-color": c.noData,
+          "fill-extrusion-height": ["coalesce", ["feature-state", "h"], 0] as ExpressionSpecification,
+          "fill-extrusion-opacity": 0.92,
+          "fill-extrusion-vertical-gradient": true,
+        },
+      });
+    }
+    map.addLayer({
+      id: "districts-line",
+      type: "line",
+      source: "districts",
+      layout: { visibility: "none" },
+      paint: { "line-color": c.lineStrong, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.3, 9, 1] as ExpressionSpecification, "line-opacity": 0.55 },
+    });
+    map.addLayer({
+      id: "regions-line",
+      type: "line",
+      source: "regions",
+      paint: { "line-color": c.lineStrong, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.8, 9, 2] as ExpressionSpecification },
+    });
+    map.addLayer({ id: "country-line", type: "line", source: "country", paint: { "line-color": c.ink, "line-width": 1.6, "line-opacity": 0.7 } });
+    map.addLayer({ id: "hl-line", type: "line", source: "districts", filter: ["==", ["get", "id"], ""], paint: { "line-color": c.ink, "line-width": 2.5 } });
+    map.addLayer({ id: "hl-region", type: "line", source: "regions", filter: ["==", ["get", "id"], ""], paint: { "line-color": c.ink, "line-width": 1.6, "line-opacity": 0.6 } });
+
+    // Maktablar (2D — doira, 3D — ustun)
+    map.addLayer({
+      id: "school-cols",
+      type: "fill-extrusion",
+      source: "school-cols",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-extrusion-color": ["get", "color"] as ExpressionSpecification,
+        "fill-extrusion-base": ["get", "base"] as ExpressionSpecification,
+        "fill-extrusion-height": ["get", "h"] as ExpressionSpecification,
+        "fill-extrusion-opacity": 1,
+      },
+    });
+    map.addLayer({
+      id: "schools",
+      type: "circle",
+      source: "schools",
+      layout: { visibility: "none" },
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, ["+", 1.6, ["*", 0.12, ["sqrt", ["get", "n"]]]], 9, ["+", 4.5, ["*", 0.6, ["sqrt", ["get", "n"]]]], 14, ["+", 7, ["*", 1.2, ["sqrt", ["get", "n"]]]]] as ExpressionSpecification,
+        "circle-color": ["get", "color"] as ExpressionSpecification,
+        "circle-opacity": ["case", ["==", ["get", "ap"], 1], 0.15, 0.95] as ExpressionSpecification,
+        "circle-stroke-color": ["case", ["==", ["get", "ap"], 1], ["get", "color"], c.land] as ExpressionSpecification,
+        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 5, 0.5, 10, 1.5] as ExpressionSpecification,
+      },
+    });
+    map.addLayer({
+      id: "devices",
+      type: "circle",
+      source: "devices",
+      layout: { visibility: "none" },
+      minzoom: 12,
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 2, 15, 5, 18, 9] as ExpressionSpecification,
+        "circle-color": ["get", "color"] as ExpressionSpecification,
+        "circle-stroke-color": ["case", ["==", ["get", "broken"], 1], c.critical, c.land] as ExpressionSpecification,
+        "circle-stroke-width": ["case", ["==", ["get", "broken"], 1], 2, 1] as ExpressionSpecification,
+      },
+    });
+    map.addLayer({
+      id: "sel",
+      type: "circle",
+      source: "sel",
+      paint: { "circle-radius": 14, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": c.primary, "circle-stroke-width": 3 },
+    });
+    setLayersReady(true);
+  }, [ready, geo, layersReady]);
+
+  // ---------------------------------------------------------------- ranglar va qiymatlar
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReady) return;
+    const c = colors;
+    map.setPaintProperty("bg", "background-color", c.bg);
+    map.setPaintProperty("country-fill", "fill-color", c.land);
+    map.setPaintProperty("country-line", "line-color", c.ink);
+    map.setPaintProperty("regions-line", "line-color", c.lineStrong);
+    map.setPaintProperty("districts-line", "line-color", c.lineStrong);
+    map.setPaintProperty("hl-line", "line-color", c.ink);
+    map.setPaintProperty("hl-region", "line-color", c.ink);
+    map.setPaintProperty("sel", "circle-stroke-color", c.primary);
+
+    const { edges } = seqBins(scale.min, scale.max);
+    const color = [
+      "case",
+      ["==", ["typeof", ["feature-state", "v"]], "number"],
+      ["step", ["feature-state", "v"], c.seq5[0], edges[1], c.seq5[1], edges[2], c.seq5[2], edges[3], c.seq5[3], edges[4], c.seq5[4]],
+      c.noData,
+    ] as ExpressionSpecification;
+    for (const src of ["regions", "districts"] as const) {
+      map.setPaintProperty(`${src}-fill`, "fill-color", color);
+      map.setPaintProperty(`${src}-ext`, "fill-extrusion-color", color);
+      map.removeFeatureState({ source: src });
+    }
+    const src = areaLevel === "region" ? "regions" : "districts";
+    const feats = areaLevel === "region" ? geo!.regions.features : geo!.districts.features;
+    for (const f of feats) {
+      const id = f.properties.id;
+      const v = areaValues.get(id)?.value ?? null;
+      map.setFeatureState({ source: src, id }, { v: v ?? undefined, out: !inFocus(id), h: areaHeights.get(id) ?? 300 });
+    }
+  }, [layersReady, colors, areaValues, scale, areaLevel, inFocus, geo, areaHeights]);
+
+  // Qatlamlar ko'rinishi va 2D/3D
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReady) return;
+    const vis = (id: string, on: boolean) => map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+    const is3d = mode === "3d";
+    vis("regions-fill", areaLevel === "region" && !is3d);
+    vis("regions-ext", areaLevel === "region" && is3d);
+    vis("districts-fill", areaLevel === "district" && !is3d);
+    vis("districts-ext", areaLevel === "district" && is3d);
+    vis("districts-line", areaLevel === "district" || zoom >= 7);
+    vis("schools", layers.schools && !is3d);
+    vis("school-cols", layers.schools && is3d);
+    vis("devices", layers.devices);
+  }, [layersReady, mode, areaLevel, layers.schools, layers.devices, zoom]);
+
+  // 2D <-> 3D: faqat rejim o'zgarganda kamerani egamiz (boshqa animatsiyalarni to'xtatib qo'ymaslik uchun)
+  const prevMode = useRef(mode);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReady || prevMode.current === mode) return;
+    prevMode.current = mode;
+    map.easeTo({ pitch: mode === "3d" ? 55 : 0, bearing: mode === "3d" ? -12 : 0, duration: 700 });
+  }, [layersReady, mode]);
+
+  // Maktablar va kompyuterlar manbalari
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReady || !placed) return;
+    const c = colors;
+    const colorOf: Record<SchoolState, string> = { good: c.good, warning: c.warning, critical: c.critical, none: c.off };
+    const pts = placed.placed.map((p) => ({
+      type: "Feature",
+      properties: { sid: p.school.id, n: p.school.devices, ap: p.approx ? 1 : 0, color: colorOf[schoolState(p.school)] },
+      geometry: { type: "Point", coordinates: [p.lng, p.lat] },
+    }));
+    (map.getSource("schools") as GeoJSONSource).setData({ type: "FeatureCollection", features: pts } as never);
+    // 3D: maktab ustuni o'z hududi "platosi" ustidan boshlanadi (aks holda baland hudud ichida yo'qoladi)
+    const baseOf = (p: Placed) => {
+      const g = match?.toGeo.get(p.school.district_id);
+      const id = g && areaLevel === "region" ? districtsById.get(g)?.region : g;
+      return (id && areaHeights.get(id)) || 300;
+    };
+    const cols = placed.placed.map((p) => {
+      const base = baseOf(p);
+      return {
+        type: "Feature",
+        properties: { sid: p.school.id, base, h: base + 600 + p.school.devices * 260, color: colorOf[schoolState(p.school)] },
+        geometry: { type: "Polygon", coordinates: squareAround(p.lng, p.lat, 0.003) },
+      };
+    });
+    (map.getSource("school-cols") as GeoJSONSource).setData({ type: "FeatureCollection", features: cols } as never);
+  }, [layersReady, placed, colors, areaHeights, areaLevel, match, districtsById]);
+
+  // Kompyuterlar: yaqinlashtirilganda ko'rinadigan maktablar uchun yuklanadi
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReady || !layers.devices || !placed) return;
+    let timer = 0;
+    const load = () => {
+      if (map.getZoom() < 12) return;
+      const b = map.getBounds();
+      const want = placed.placed.filter((p) => p.school.devices > 0 && b.contains([p.lng, p.lat]) && !devices.has(p.school.id)).slice(0, 300);
+      if (!want.length) return;
+      fetchGeoDevices(want.map((p) => p.school.id)).then((items) => {
+        setDevices((prev) => {
+          const next = new Map(prev);
+          want.forEach((p) => next.set(p.school.id, []));
+          items.forEach((d) => next.get(d.school_id)?.push(d));
+          return next;
+        });
+      }, () => {});
+    };
+    const onMove = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(load, 250);
+    };
+    load();
+    map.on("moveend", onMove);
+    return () => {
+      clearTimeout(timer);
+      map.off("moveend", onMove);
+    };
+  }, [layersReady, layers.devices, placed, devices]);
+  useEffect(() => setDevices(new Map()), [reloadKey]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReady) return;
+    const c = colors;
+    const colorOf = { online: c.good, no_connection: c.warning, offline: c.off } as const;
+    const feats: unknown[] = [];
+    devices.forEach((list, sid) => {
+      const p = schoolById.get(sid);
+      if (!p) return;
+      list.forEach((d, i) => {
+        const [dx, dy] = deviceOffset(i, p.lat);
+        feats.push({
+          type: "Feature",
+          properties: { id: d.id, sid, color: colorOf[d.status], broken: d.condition === "broken" ? 1 : 0 },
+          geometry: { type: "Point", coordinates: [p.lng + dx, p.lat + dy] },
+        });
+      });
+    });
+    (map.getSource("devices") as GeoJSONSource).setData({ type: "FeatureCollection", features: feats } as never);
+  }, [layersReady, devices, schoolById, colors]);
+
+  // Tanlangan maktab halqasi
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReady) return;
+    const sid = selected?.kind === "school" ? selected.school.id : selected?.kind === "device" ? selected.device.school_id : null;
+    const p = sid !== null ? schoolById.get(sid) : undefined;
+    (map.getSource("sel") as GeoJSONSource).setData({
+      type: "FeatureCollection",
+      features: p ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [p.lng, p.lat] } }] : [],
+    } as never);
+    map.setFilter("hl-line", ["==", ["get", "id"], selected?.kind === "district" ? (match?.toGeo.get(selected.id) ?? "") : (focusDistrictGeo ?? "")]);
+    map.setFilter("hl-region", ["==", ["get", "id"], focusRegionGeo ?? ""]);
+  }, [layersReady, selected, schoolById, match, focusDistrictGeo, focusRegionGeo]);
+
+  // Maktab tanlansa — unga yaqinlashamiz (kompyuterlari ko'rinadigan darajagacha)
+  const selSchool = selected?.kind === "school" ? selected.school.id : null;
+  useEffect(() => {
+    const map = mapRef.current;
+    const p = selSchool !== null ? schoolById.get(selSchool) : undefined;
+    if (!map || !p) return;
+    map.flyTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 14.5), duration: 900 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selSchool]);
+
+  // ---------------------------------------------------------------- fokusga uchish
+  const focusKey = `${focus.level}:${focus.id ?? ""}:${focusRegionGeo ?? ""}:${focusDistrictGeo ?? ""}`;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReady) return;
+    let b: BBox = UZ_BOUNDS;
+    if (focus.level === "district" && focusDistrictGeo) b = districtsById.get(focusDistrictGeo)?.bbox ?? b;
+    else if ((focus.level === "region" || focus.level === "district") && focusRegionGeo) b = regionsById.get(focusRegionGeo)?.bbox ?? b;
+    else if (focus.level === "school") {
+      const p = schoolById.get(Number(focus.id));
+      if (p) {
+        map.flyTo({ center: [p.lng, p.lat], zoom: 15, duration: 900 });
+        return;
+      }
+    }
+    const small = (box.current?.clientWidth ?? 1000) < 700;
+    map.fitBounds(geomBox(b), {
+      padding: { top: 40, bottom: 40, left: small ? 20 : 40 + padLeft, right: small ? 20 : 60 },
+      pitch: mode === "3d" ? 55 : 0,
+      bearing: mode === "3d" ? -12 : 0,
+      duration: 900,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layersReady, focusKey, padLeft, schoolById.size > 0, boxWidth]);
+
+  // ---------------------------------------------------------------- sichqoncha: tooltip, hover, bosish
+  const handlers = useRef({ onSelect, picking, areaValues, areaLevel, schoolById, devices, metric });
+  handlers.current = { onSelect, picking, areaValues, areaLevel, schoolById, devices, metric };
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReady) return;
+    let hovered: { source: string; id: string } | null = null;
+    const pick = (e: MapMouseEvent): MapGeoJSONFeature | undefined => {
+      const h = handlers.current;
+      const ids = ["devices", "schools", "school-cols", h.areaLevel === "region" ? "regions-fill" : "districts-fill", h.areaLevel === "region" ? "regions-ext" : "districts-ext"].filter(
+        (l) => map.getLayoutProperty(l, "visibility") !== "none",
+      );
+      return map.queryRenderedFeatures(e.point, { layers: ids })[0];
+    };
+    const setHover = (f?: MapGeoJSONFeature) => {
+      const next = f && (f.source === "regions" || f.source === "districts") ? { source: f.source, id: String(f.id) } : null;
+      if (hovered && (!next || hovered.id !== next.id)) map.setFeatureState(hovered, { hover: false });
+      if (next) map.setFeatureState(next, { hover: true });
+      hovered = next;
+    };
+    const describe = (f: MapGeoJSONFeature): ReactNode => {
+      const h = handlers.current;
+      if (f.source === "devices") {
+        const list = h.devices.get(Number(f.properties.sid)) ?? [];
+        const d = list.find((x) => x.id === f.properties.id);
+        if (!d) return null;
+        return (
+          <>
+            <b>{d.hostname}</b>
+            <span>
+              <i className="sw" style={{ background: STATUS_META[d.status].color }} /> {STATUS_META[d.status].label}
+              {d.condition === "broken" ? " · nosoz" : ""}
+            </span>
+          </>
+        );
+      }
+      if (f.source === "schools" || f.source === "school-cols") {
+        const p = h.schoolById.get(Number(f.properties.sid));
+        if (!p) return null;
+        const s = p.school;
+        return (
+          <>
+            <b>{s.name}</b>
+            <span>
+              {fmtNumber(s.devices)} ta kompyuter · {fmtNumber(s.online)} onlayn
+              {s.no_connection ? ` · ${fmtNumber(s.no_connection)} aloqa yo'q` : ""}
+            </span>
+            {p.approx && <span className="muted">Joylashuv kiritilmagan — taxminiy (tuman markazi)</span>}
+          </>
+        );
+      }
+      const props = f.properties as RegionProps | DistrictProps;
+      const v = h.areaValues.get(props.id);
+      return (
+        <>
+          <b>{v?.name ?? props.name}</b>
+          <span>
+            {h.metric.label}: <b>{v?.value === null || v === undefined ? "ma'lumot yo'q" : fmtUnit(v.value, h.metric.unit)}</b>
+          </span>
+          {!v && f.source === "districts" && <span className="muted">Bu tuman bazada yo'q yoki nomi mos kelmadi</span>}
+        </>
+      );
+    };
+    const onMove = (e: MapMouseEvent) => {
+      if (handlers.current.picking) {
+        map.getCanvas().style.cursor = "crosshair";
+        setTip(null);
+        return;
+      }
+      const f = pick(e);
+      setHover(f);
+      map.getCanvas().style.cursor = f ? "pointer" : "";
+      const body = f ? describe(f) : null;
+      setTip(body ? { x: e.point.x, y: e.point.y, body } : null);
+    };
+    const onLeave = () => {
+      setHover(undefined);
+      setTip(null);
+    };
+    const onClick = (e: MapMouseEvent) => {
+      const h = handlers.current;
+      if (h.picking) {
+        h.picking(e.lngLat.lng, e.lngLat.lat);
+        return;
+      }
+      const f = pick(e);
+      if (!h.onSelect) return;
+      if (!f) return h.onSelect(null);
+      if (f.source === "devices") {
+        const sid = Number(f.properties.sid);
+        const d = h.devices.get(sid)?.find((x) => x.id === f.properties.id);
+        if (d) h.onSelect({ kind: "device", device: d, school: h.schoolById.get(sid)?.school });
+        return;
+      }
+      if (f.source === "schools" || f.source === "school-cols") {
+        const p = h.schoolById.get(Number(f.properties.sid));
+        if (p) h.onSelect({ kind: "school", school: p.school, approx: p.approx });
+        return;
+      }
+      const v = h.areaValues.get(String(f.id));
+      if (!v) return;
+      if (f.source === "regions") h.onSelect({ kind: "region", id: v.dbId, name: v.name, value: v.value });
+      else h.onSelect({ kind: "district", id: Number(v.dbId), name: v.name, value: v.value });
+    };
+    map.on("mousemove", onMove);
+    map.on("mouseout", onLeave);
+    map.on("click", onClick);
+    return () => {
+      map.off("mousemove", onMove);
+      map.off("mouseout", onLeave);
+      map.off("click", onClick);
+    };
+  }, [layersReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) map.getCanvas().style.cursor = picking ? "crosshair" : "";
+  }, [picking]);
+
+  // ---------------------------------------------------------------- nomlar (bir-birini bosmaydi)
+  const labels = useMemo<Label[]>(() => {
+    if (!geo) return [];
+    const out: Label[] = [];
+    if (areaLevel === "region") {
+      for (const f of geo.regions.features) {
+        const p = f.properties;
+        const v = areaValues.get(p.id);
+        const area = (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]);
+        out.push({ key: "r" + p.id, lng: p.lx, lat: p.ly, title: shortName(v?.name ?? p.name), value: v?.value != null ? fmtUnit(v.value, metric.unit) : undefined, prio: area, kind: "area" });
+      }
+    } else {
+      for (const f of geo.districts.features) {
+        const p = f.properties;
+        if (!inFocus(p.id) && !(focusRegionGeo && p.region === focusRegionGeo)) continue;
+        if (!focusRegionGeo && !focusDistrictGeo && zoom < 7) continue; // respublika bo'yicha 199 ta nom — faqat yaqinlashtirilganda
+        const v = areaValues.get(p.id);
+        const area = (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]);
+        out.push({ key: "d" + p.id, lng: p.lx, lat: p.ly, title: shortName(v?.name ?? p.name), value: v?.value != null ? fmtUnit(v.value, metric.unit) : undefined, prio: area, kind: "area" });
+      }
+    }
+    const map = mapRef.current;
+    if (zoom >= 12.5 && placed && map) {
+      const b = map.getBounds();
+      let n = 0;
+      for (const p of placed.placed) {
+        if (n >= 150 || !b.contains([p.lng, p.lat])) continue;
+        out.push({ key: "s" + p.school.id, lng: p.lng, lat: p.lat, title: p.school.name, prio: 1e6 + p.school.devices, kind: "school" });
+        n++;
+      }
+    }
+    return out.sort((a, b) => b.prio - a.prio);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geo, areaLevel, areaValues, metric.unit, inFocus, focusRegionGeo, focusDistrictGeo, zoom, placed, viewTick]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const host = labelsBox.current;
+    if (!map || !layersReady || !host) return;
+    host.replaceChildren();
+    const els = labels.map((l) => {
+      const el = document.createElement("div");
+      el.className = `mlabel mlabel--${l.kind}`;
+      const t = document.createElement("span");
+      t.textContent = l.title;
+      el.appendChild(t);
+      if (l.value) {
+        const v = document.createElement("b");
+        v.textContent = l.value;
+        el.appendChild(v);
+      }
+      host.appendChild(el);
+      return el;
+    });
+    const sizes = els.map((el) => [el.offsetWidth, el.offsetHeight]);
+    let frame = 0;
+    const place = () => {
+      frame = 0;
+      const W = host.clientWidth;
+      const H = host.clientHeight;
+      const taken: [number, number, number, number][] = [];
+      let shown = 0;
+      labels.forEach((l, i) => {
+        const el = els[i];
+        const p = map.project([l.lng, l.lat]);
+        const [w, h] = sizes[i];
+        const x = p.x - w / 2;
+        const y = l.kind === "school" ? p.y + 22 : p.y - h / 2;
+        const r: [number, number, number, number] = [x - 2, y - 2, x + w + 2, y + h + 2];
+        const visible = shown < 120 && x > -w && y > -h && x < W && y < H && !taken.some((t) => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1]);
+        if (visible) {
+          taken.push(r);
+          shown++;
+          el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+          el.style.visibility = "visible";
+        } else el.style.visibility = "hidden";
+      });
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(place);
+    };
+    place();
+    map.on("move", schedule);
+    map.on("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      map.off("move", schedule);
+      map.off("resize", schedule);
+    };
+  }, [layersReady, labels]);
+
+  const loading = !layersReady || regionVals.loading || districtVals.loading;
+  const fmt = (v: number) => fmtUnit(v, metric.unit);
+
+  return (
+    <div className={["geomap", props.className].filter(Boolean).join(" ")}>
+      <div ref={box} className="geomap__canvas" />
+      <div ref={labelsBox} className="geomap__labels" aria-hidden="true" />
+      {tip && (
+        <div className="geomap__tip" style={{ left: tip.x, top: tip.y }}>
+          {tip.body}
+        </div>
+      )}
+      {loading && !error && <div className="geomap__busy" role="status">Yuklanmoqda…</div>}
+      {error && <div className="geomap__error">{error}</div>}
+      <div className="geomap__legend">
+        <div className="geomap__legend-title">
+          {metric.label} · {areaLevel === "region" ? "viloyatlar" : "tumanlar"}
+        </div>
+        {scale.has ? <SeqLegend min={scale.min} max={scale.max} format={fmt} /> : <span className="muted small">Bu davrda ma'lumot yo'q</span>}
+        {layers.schools && (
+          <div className="geomap__legend-items">
+            <span className="muted small">Maktablar (kompyuterlar holati):</span>
+            {(Object.keys(SCHOOL_STATE) as SchoolState[]).map((k) => (
+              <span key={k}>
+                <i className="dot" style={{ background: SCHOOL_STATE[k].color }} />
+                {SCHOOL_STATE[k].label}
+              </span>
+            ))}
+            <span>
+              <i className="dot dot--hollow" /> Taxminiy joylashuv
+            </span>
+          </div>
+        )}
+        {layers.devices && (
+          <div className="geomap__legend-items">
+            <span className="muted small">Kompyuterlar {zoom < 12 ? "(yaqinlashtiring)" : ""}:</span>
+            {(["online", "no_connection", "offline"] as const).map((k) => (
+              <span key={k}>
+                <i className="dot" style={{ background: STATUS_META[k].color }} />
+                {STATUS_META[k].label}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Tanlangan hudud yoki maktab uchun "onlayn ulush" qisqa matni. */
+export const onlineShare = (s: GeoSchool) => (s.devices ? fmtPercent((s.online / s.devices) * 100) : "—");

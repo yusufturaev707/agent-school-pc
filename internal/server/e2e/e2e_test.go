@@ -728,3 +728,89 @@ func TestAnalytics(t *testing.T) {
 		t.Fatalf("boshqa viloyat doirasi: %+v", r.Rows)
 	}
 }
+
+// Xarita API'lari: tumanlar, maktablar (koordinata + holat), kompyuterlar, joylashuvni belgilash va RBAC.
+func TestGeo(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	school := e.schoolID()
+	var regionID int
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM regions WHERE code = $1`, "r"+e.suffix).Scan(&regionID)
+	scope := fmt.Sprintf("level=region&id=%d", regionID)
+	for i, status := range []string{"online", "no_connection", "offline"} {
+		e.exec(`INSERT INTO devices (school_id, district_id, region_id, hostname, os, status, token_hash)
+			SELECT s.id, s.district_id, d.region_id, $2, 'windows', $3, $4 FROM schools s JOIN districts d ON d.id = s.district_id WHERE s.id = $1`,
+			school, fmt.Sprintf("GEO-%d", i), status, fmt.Sprintf("geo-%d-%s", i, e.suffix))
+	}
+
+	var districts struct {
+		Items []struct {
+			Name       string `json:"name"`
+			RegionCode string `json:"region_code"`
+			Schools    int    `json:"schools"`
+			Located    int    `json:"located"`
+		} `json:"items"`
+	}
+	e.call("GET", "/api/geo/districts?"+scope, "", nil, 200, &districts)
+	if len(districts.Items) != 1 || districts.Items[0].Schools != 1 || districts.Items[0].Located != 0 || districts.Items[0].RegionCode != "r"+e.suffix {
+		t.Fatalf("tumanlar: %+v", districts.Items)
+	}
+
+	type schoolsResp struct {
+		Items []struct {
+			ID           int32    `json:"id"`
+			Latitude     *float64 `json:"latitude"`
+			Devices      int      `json:"devices"`
+			Online       int      `json:"online"`
+			NoConnection int      `json:"no_connection"`
+			Offline      int      `json:"offline"`
+		} `json:"items"`
+	}
+	var sr schoolsResp
+	e.call("GET", "/api/geo/schools?"+scope, "", nil, 200, &sr)
+	if len(sr.Items) != 1 || sr.Items[0].Latitude != nil || sr.Items[0].Devices != 3 || sr.Items[0].Online != 1 || sr.Items[0].NoConnection != 1 || sr.Items[0].Offline != 1 {
+		t.Fatalf("maktablar: %+v", sr.Items)
+	}
+
+	// Joylashuv: noto'g'ri qiymatlar rad etiladi, to'g'risi saqlanadi, null bilan o'chiriladi
+	loc := fmt.Sprintf("/api/geo/schools/%d/location", school)
+	e.call("PUT", loc, "", map[string]any{"latitude": 69.24, "longitude": 41.31}, 422, nil) // almashib qolgan
+	e.call("PUT", loc, "", map[string]any{"latitude": 41.31}, 422, nil)
+	e.call("PUT", loc, "", map[string]any{"latitude": 41.311081, "longitude": 69.240562}, 200, nil)
+	e.call("GET", "/api/geo/schools?"+scope, "", nil, 200, &sr)
+	if sr.Items[0].Latitude == nil || *sr.Items[0].Latitude != 41.311081 {
+		t.Fatalf("koordinata saqlanmadi: %+v", sr.Items[0])
+	}
+	e.call("PUT", "/api/geo/schools/999999999/location", "", map[string]any{"latitude": nil, "longitude": nil}, 404, nil)
+
+	var devs struct {
+		Items []struct {
+			Hostname string `json:"hostname"`
+			Status   string `json:"status"`
+		} `json:"items"`
+	}
+	e.call("GET", fmt.Sprintf("/api/geo/devices?school=%d,%d", school, school), "", nil, 200, &devs)
+	if len(devs.Items) != 3 || devs.Items[0].Hostname != "GEO-0" || devs.Items[0].Status != "online" {
+		t.Fatalf("kompyuterlar: %+v", devs.Items)
+	}
+	e.call("GET", "/api/geo/devices?school=abc", "", nil, 422, nil)
+
+	// RBAC: boshqa viloyat foydalanuvchisi bu maktabni ko'rmaydi va o'zgartira olmaydi
+	e.exec(`INSERT INTO regions (code, name) VALUES ($1, 'Boshqa viloyat')`, "g"+e.suffix)
+	hash, _ := auth.HashPassword("region-password-1")
+	e.exec(`INSERT INTO users (username, password_hash, role, region_id) SELECT $1, $2, 'region', id FROM regions WHERE code = $3`, "geo"+e.suffix, hash, "g"+e.suffix)
+	var login struct {
+		AccessToken string `json:"access_token"`
+	}
+	e.call("POST", "/api/auth/login", "", map[string]string{"username": "geo" + e.suffix, "password": "region-password-1"}, 200, &login)
+	e.call("GET", "/api/geo/schools?"+scope, login.AccessToken, nil, 403, nil)
+	e.call("PUT", loc, login.AccessToken, map[string]any{"latitude": 41.0, "longitude": 69.0}, 403, nil)
+	e.call("GET", fmt.Sprintf("/api/geo/devices?school=%d", school), login.AccessToken, nil, 200, &devs)
+	if len(devs.Items) != 0 {
+		t.Fatalf("boshqa viloyat kompyuterlarni ko'rdi: %+v", devs.Items)
+	}
+	e.call("GET", "/api/geo/schools", login.AccessToken, nil, 200, &sr)
+	if len(sr.Items) != 0 {
+		t.Fatalf("boshqa viloyat doirasi: %+v", sr.Items)
+	}
+}

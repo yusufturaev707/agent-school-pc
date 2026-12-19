@@ -7,6 +7,8 @@ const target = process.env.API_URL ?? "http://localhost:8080";
 
 export default defineConfig({
   plugins: [react()],
+  // Xarita bo'lagi (MapLibre, ~1 MB, gzip ~270 KB) faqat xarita ochilganda yuklanadi — ogohlantirish shart emas
+  build: { chunkSizeWarningLimit: 1100 },
   server: {
     port: 5173,
     proxy: {
