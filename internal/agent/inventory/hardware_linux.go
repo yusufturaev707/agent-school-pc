@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/yusufturaev707/agent-school-pc/pkg/protocol"
 )
 
 // collectHardware — root huquqi kerak (dmidecode, /sys/class/dmi/id/board_serial).
@@ -42,6 +44,7 @@ func collectHardware(ctx context.Context) ([]Component, error) {
 	comps = append(comps, gpus...)
 
 	comps = append(comps, linuxNICs()...)
+	comps = append(comps, linuxCameras()...)
 	return comps, errors.Join(errs...)
 }
 
@@ -118,6 +121,7 @@ func linuxRAM(ctx context.Context) ([]Component, error) {
 		comps = append(comps, Component{
 			Kind: KindRAM, Serial: fields["Serial Number"], Model: fields["Part Number"],
 			Vendor: fields["Manufacturer"], Slot: fields["Locator"], CapacityBytes: parseSize(size),
+			Type: NormalizeMemoryType(fields["Type"]),
 		})
 	}
 	return comps, nil
@@ -144,7 +148,7 @@ func parseSize(s string) uint64 {
 }
 
 func linuxDisks(ctx context.Context) ([]Component, error) {
-	out, err := exec.CommandContext(ctx, "lsblk", "-J", "-d", "-b", "-o", "NAME,SERIAL,MODEL,SIZE,TYPE,TRAN").Output()
+	out, err := exec.CommandContext(ctx, "lsblk", "-J", "-d", "-b", "-o", "NAME,SERIAL,MODEL,SIZE,TYPE,TRAN,ROTA").Output()
 	if err != nil {
 		return nil, fmt.Errorf("lsblk: %w", err)
 	}
@@ -152,6 +156,7 @@ func linuxDisks(ctx context.Context) ([]Component, error) {
 		Blockdevices []struct {
 			Name, Serial, Model, Type, Tran *string
 			Size                            json.Number
+			Rota                            json.RawMessage // yangi lsblk: true/false, eskisi: "1"/"0"
 		} `json:"blockdevices"`
 	}
 	if err := json.Unmarshal(out, &parsed); err != nil {
@@ -169,7 +174,8 @@ func linuxDisks(ctx context.Context) ([]Component, error) {
 			continue
 		}
 		size, _ := strconv.ParseUint(d.Size.String(), 10, 64)
-		comps = append(comps, Component{Kind: KindDisk, Serial: str(d.Serial), Model: str(d.Model), Slot: str(d.Name), CapacityBytes: size})
+		comps = append(comps, Component{Kind: KindDisk, Serial: str(d.Serial), Model: str(d.Model), Slot: str(d.Name),
+			CapacityBytes: size, Type: linuxDiskType(str(d.Name), str(d.Tran), d.Rota)})
 	}
 	return comps, nil
 }
@@ -206,6 +212,34 @@ func linuxNICs() []Component {
 			continue
 		}
 		comps = append(comps, Component{Kind: KindNIC, Serial: readSys(filepath.Join(base, "address")), Model: e.Name()})
+	}
+	return comps
+}
+
+// linuxDiskType — NVMe (nvme0n1 yoki TRAN=nvme), aylanmaydigan disk — SSD, aylanadigan — HDD.
+func linuxDiskType(name, tran string, rota json.RawMessage) string {
+	if strings.HasPrefix(name, "nvme") || tran == "nvme" {
+		return protocol.DiskNVMe
+	}
+	switch strings.Trim(string(rota), `"`) {
+	case "false", "0":
+		return protocol.DiskSSD
+	case "true", "1":
+		return protocol.DiskHDD
+	}
+	return ""
+}
+
+// linuxCameras — V4L2 qurilmalari: bitta kamera bir nechta /dev/videoN yaratadi, asosiysi index=0.
+func linuxCameras() []Component {
+	entries, _ := os.ReadDir("/sys/class/video4linux")
+	var comps []Component
+	for _, e := range entries {
+		base := filepath.Join("/sys/class/video4linux", e.Name())
+		if idx := readSys(filepath.Join(base, "index")); idx != "" && idx != "0" {
+			continue
+		}
+		comps = append(comps, Component{Kind: KindCamera, Model: readSys(filepath.Join(base, "name")), Slot: e.Name()})
 	}
 	return comps
 }

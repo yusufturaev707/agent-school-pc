@@ -1,81 +1,188 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { qs } from "../api/client";
+import { qsMulti } from "../api/client";
 import type { DeviceRow, Page } from "../api/types";
 import { useApi } from "../hooks/useApi";
 import { useLiveStatus } from "../hooks/LiveStatus";
 import { fmtAgo, fmtNumber } from "../lib/format";
+import { DISK_TYPE_LABEL, GPU_TYPE_LABEL, fmtDiskGb } from "../lib/hardware";
 import { OS_LABEL } from "../lib/labels";
 import { Ic } from "./Icon";
 import { ConditionBadge, StatusBadge } from "./Status";
 
-export interface DeviceFilter {
-  level?: string | null;
-  id?: string | number | null;
-  status?: string;
-  condition?: string;
-  q?: string;
-}
+/** So'rov parametrlari: doira (level/id), qidiruv (q) va filtrlar (bir nechta qiymat — massiv). */
+export type DeviceFilter = Record<string, string | number | null | undefined | readonly string[]>;
+
+/** Server saralash kalitlari (GET /api/devices?sort=) */
+export type DeviceSort = "" | "hostname" | "school" | "last_seen" | "cpu" | "ram" | "disk";
 
 const PAGE_SIZE = 50;
 
 /**
  * Kompyuterlar ro'yxati (sahifalab). Holat ustuni WebSocket orqali jonli yangilanadi.
+ * `hardware` — Kompyuterlar sahifasi ko'rinishi: protsessor, videokarta, RAM, disk ustunlari va saralash.
  * `onSelect` berilsa — qator bosilganda chaqiriladi (masalan, yon panelda tezkor ko'rish).
  */
-export function DeviceTable({ filter, onSelect, selected }: { filter: DeviceFilter; onSelect?: (d: DeviceRow) => void; selected?: string }) {
+export function DeviceTable({
+  filter,
+  onSelect,
+  selected,
+  hardware,
+  sort = "",
+  onSort,
+  reloadKey = 0,
+}: {
+  filter: DeviceFilter;
+  onSelect?: (d: DeviceRow) => void;
+  selected?: string;
+  hardware?: boolean;
+  sort?: DeviceSort;
+  onSort?: (s: DeviceSort) => void;
+  reloadKey?: number;
+}) {
   const [page, setPage] = useState(1);
-  const filterKey = JSON.stringify(filter);
-  useEffect(() => setPage(1), [filterKey]); // filtr o'zgarsa — birinchi sahifaga
+  const filterKey = JSON.stringify(filter) + sort;
+  useEffect(() => setPage(1), [filterKey]); // filtr yoki saralash o'zgarsa — birinchi sahifaga
 
-  const { data, error, loading } = useApi<Page<DeviceRow>>(`/api/devices${qs({ ...filter, page, page_size: PAGE_SIZE })}`);
+  const { data, error, loading, reload } = useApi<Page<DeviceRow>>(`/api/devices${qsMulti({ ...filter, sort, page, page_size: PAGE_SIZE })}`);
+  useEffect(() => {
+    if (reloadKey) reload();
+  }, [reloadKey, reload]);
   const { overrides } = useLiveStatus();
   const pages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
 
   if (error) return <p className="error">{error}</p>;
+
+  // Saralash yo'nalishi serverda belgilangan: nomlar — alifbo bo'yicha, signal/RAM/disk — kattasidan
+  const th = (label: string, key: DeviceSort, title: string) => {
+    if (!onSort) return <th>{label}</th>;
+    const active = sort === key || (key === "school" && sort === "");
+    return (
+      <th>
+        <button className={active ? "th-sort is-active" : "th-sort"} aria-pressed={active} onClick={() => onSort(key)} title={title}>
+          {label} <Ic name="sort" size="xs" />
+        </button>
+      </th>
+    );
+  };
+  const cols = 7;
+
   return (
     <div className={loading ? "is-loading" : undefined}>
       <div className="table-wrap">
-        <table className="table">
+        <table className={hardware ? "table table--devices" : "table"}>
           <thead>
-            <tr>
-              <th>Kompyuter</th>
-              <th>Maktab</th>
-              <th>Holat</th>
-              <th>Oxirgi aloqa</th>
-              <th>Texnik holati</th>
-              <th>OS</th>
-              <th>Agent</th>
-            </tr>
+            {hardware ? (
+              <tr>
+                {th("Kompyuter", "hostname", "Nomi bo'yicha (A–Z)")}
+                {th("Maktab", "school", "Maktab nomi bo'yicha (A–Z)")}
+                {th("Holat", "last_seen", "Oxirgi signal — yangisidan")}
+                {th("Protsessor", "cpu", "Ishlab chiqaruvchi, so'ng avlod — yangisidan")}
+                <th>Videokarta</th>
+                {th("RAM", "ram", "RAM hajmi — kattasidan")}
+                {th("Disk", "disk", "Disk hajmi — kattasidan")}
+              </tr>
+            ) : (
+              <tr>
+                <th>Kompyuter</th>
+                <th>Maktab</th>
+                <th>Holat</th>
+                <th>Oxirgi aloqa</th>
+                <th>Texnik holati</th>
+                <th>OS</th>
+                <th>Agent</th>
+              </tr>
+            )}
           </thead>
           <tbody>
-            {data?.items.map((d) => (
-              <tr
-                key={d.id}
-                className={[onSelect && "is-clickable", selected === d.id && "is-selected"].filter(Boolean).join(" ") || undefined}
-                onClick={onSelect && (() => onSelect({ ...d, status: overrides.get(d.id) ?? d.status }))}
-              >
-                <td>
-                  <Link to={`/devices/${d.id}`} onClick={(e) => e.stopPropagation()}>
-                    <b>{d.hostname}</b>
-                  </Link>
-                  <div className="sub">{d.os_version || OS_LABEL[d.os]}</div>
-                </td>
-                <td>{d.school_name}</td>
-                <td>
-                  <StatusBadge status={overrides.get(d.id) ?? d.status} />
-                </td>
-                <td className="muted">{fmtAgo(d.last_seen_at)}</td>
-                <td>
-                  <ConditionBadge condition={d.condition} />
-                </td>
-                <td title={d.os_version}>{OS_LABEL[d.os]}</td>
-                <td className="mono">{d.agent_version ?? "—"}</td>
-              </tr>
-            ))}
+            {data?.items.map((d) => {
+              const status = overrides.get(d.id) ?? d.status;
+              return (
+                <tr
+                  key={d.id}
+                  className={[onSelect && "is-clickable", selected === d.id && "is-selected"].filter(Boolean).join(" ") || undefined}
+                  onClick={onSelect && (() => onSelect({ ...d, status }))}
+                >
+                  <td>
+                    <Link to={`/devices/${d.id}`} onClick={(e) => e.stopPropagation()}>
+                      <b>{d.hostname}</b>
+                    </Link>
+                    <div className="sub">{d.os_version || OS_LABEL[d.os]}</div>
+                  </td>
+                  {hardware ? (
+                    <>
+                      <td>
+                        {d.school_name}
+                        <div className="sub">{[d.district_name, d.region_name].filter(Boolean).join(", ")}</div>
+                      </td>
+                      <td>
+                        <StatusBadge status={status} />
+                        <div className="sub" style={{ marginTop: 4 }}>
+                          {fmtAgo(d.last_seen_at)}
+                        </div>
+                      </td>
+                      <td>
+                        {d.cpu_model ? (
+                          <>
+                            {d.cpu_vendor && !d.cpu_model.startsWith(d.cpu_vendor) ? `${d.cpu_vendor} ` : ""}
+                            {d.cpu_model}
+                            <div className="sub">{d.cpu_gen || "Avlodi aniqlanmadi"}</div>
+                          </>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {d.gpu_model ? (
+                          <>
+                            {d.gpu_model}
+                            <div className="sub">{GPU_TYPE_LABEL[d.gpu_type ?? ""] ?? "Turi noma'lum"}</div>
+                          </>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {d.ram_gb != null ? (
+                          <>
+                            <b>{d.ram_gb} GB</b>
+                            <div className="sub">{d.ram_type || "Turi noma'lum"}</div>
+                          </>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {d.disk_type || d.disk_gb != null ? (
+                          <>
+                            {DISK_TYPE_LABEL[d.disk_type ?? ""] ?? "Turi noma'lum"}
+                            <div className="sub">{fmtDiskGb(d.disk_gb)}</div>
+                          </>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td>{d.school_name}</td>
+                      <td>
+                        <StatusBadge status={status} />
+                      </td>
+                      <td className="muted">{fmtAgo(d.last_seen_at)}</td>
+                      <td>
+                        <ConditionBadge condition={d.condition} />
+                      </td>
+                      <td title={d.os_version}>{OS_LABEL[d.os]}</td>
+                      <td className="mono">{d.agent_version ?? "—"}</td>
+                    </>
+                  )}
+                </tr>
+              );
+            })}
             {data?.items.length === 0 && (
               <tr>
-                <td colSpan={7} className="muted empty">
+                <td colSpan={cols} className="muted empty">
                   Kompyuter topilmadi
                 </td>
               </tr>

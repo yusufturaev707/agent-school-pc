@@ -153,47 +153,6 @@ func (q *Queries) AppUsageRaw(ctx context.Context, arg AppUsageRawParams) ([]App
 	return items, nil
 }
 
-const countDevices = `-- name: CountDevices :one
-
-SELECT count(*)
-FROM devices dv
-WHERE dv.uninstalled_at IS NULL
-  AND ($1::smallint IS NULL OR dv.region_id = $1)
-  AND ($2::int IS NULL OR dv.district_id = $2)
-  AND ($3::int IS NULL OR dv.school_id = $3)
-  AND ($4::device_status IS NULL OR dv.status = $4)
-  AND ($5::device_condition IS NULL OR dv.condition = $5)
-  AND ($6::text IS NULL OR dv.hostname ILIKE '%' || $6 || '%')
-`
-
-type CountDevicesParams struct {
-	RegionID   *int16           `json:"region_id"`
-	DistrictID *int32           `json:"district_id"`
-	SchoolID   *int32           `json:"school_id"`
-	Status     *DeviceStatus    `json:"status"`
-	Condition  *DeviceCondition `json:"condition"`
-	Q          *string          `json:"q"`
-}
-
-// Admin panel: kompyuterlar ro'yxati va bitta kompyuter bo'yicha ma'lumotlar.
-//
-// Ierarxiya filtri (scope): region_id / district_id / school_id dan ko'pi bilan bittasi
-// beriladi, qolganlari NULL. Pool `plan_cache_mode=force_custom_plan` bilan ochiladi —
-// shunda PostgreSQL har so'rovni aniq qiymatlar bilan rejalashtiradi va indeks ishlatadi.
-func (q *Queries) CountDevices(ctx context.Context, arg CountDevicesParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countDevices,
-		arg.RegionID,
-		arg.DistrictID,
-		arg.SchoolID,
-		arg.Status,
-		arg.Condition,
-		arg.Q,
-	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const getDevice = `-- name: GetDevice :one
 SELECT dv.id, dv.school_id, dv.district_id, dv.region_id, dv.hostname, dv.os, dv.os_version,
        dv.agent_version, dv.condition, dv.status, dv.status_changed_at, dv.last_seen_at,
@@ -373,84 +332,6 @@ func (q *Queries) ListDeviceAlerts(ctx context.Context, deviceID pgtype.UUID) ([
 			&i.Details,
 			&i.OccurredAt,
 			&i.ResolvedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listDevices = `-- name: ListDevices :many
-SELECT dv.id, dv.hostname, dv.os, dv.os_version, dv.agent_version, dv.condition, dv.status,
-       dv.last_seen_at, s.name AS school_name
-FROM devices dv
-JOIN schools s ON s.id = dv.school_id
-WHERE dv.uninstalled_at IS NULL
-  AND ($1::smallint IS NULL OR dv.region_id = $1)
-  AND ($2::int IS NULL OR dv.district_id = $2)
-  AND ($3::int IS NULL OR dv.school_id = $3)
-  AND ($4::device_status IS NULL OR dv.status = $4)
-  AND ($5::device_condition IS NULL OR dv.condition = $5)
-  AND ($6::text IS NULL OR dv.hostname ILIKE '%' || $6 || '%')
-ORDER BY s.name, dv.hostname
-LIMIT $8 OFFSET $7
-`
-
-type ListDevicesParams struct {
-	RegionID   *int16           `json:"region_id"`
-	DistrictID *int32           `json:"district_id"`
-	SchoolID   *int32           `json:"school_id"`
-	Status     *DeviceStatus    `json:"status"`
-	Condition  *DeviceCondition `json:"condition"`
-	Q          *string          `json:"q"`
-	PageOffset int32            `json:"page_offset"`
-	PageLimit  int32            `json:"page_limit"`
-}
-
-type ListDevicesRow struct {
-	ID           pgtype.UUID     `json:"id"`
-	Hostname     string          `json:"hostname"`
-	Os           DeviceOs        `json:"os"`
-	OsVersion    *string         `json:"os_version"`
-	AgentVersion *string         `json:"agent_version"`
-	Condition    DeviceCondition `json:"condition"`
-	Status       DeviceStatus    `json:"status"`
-	LastSeenAt   *time.Time      `json:"last_seen_at"`
-	SchoolName   string          `json:"school_name"`
-}
-
-func (q *Queries) ListDevices(ctx context.Context, arg ListDevicesParams) ([]ListDevicesRow, error) {
-	rows, err := q.db.Query(ctx, listDevices,
-		arg.RegionID,
-		arg.DistrictID,
-		arg.SchoolID,
-		arg.Status,
-		arg.Condition,
-		arg.Q,
-		arg.PageOffset,
-		arg.PageLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListDevicesRow{}
-	for rows.Next() {
-		var i ListDevicesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Hostname,
-			&i.Os,
-			&i.OsVersion,
-			&i.AgentVersion,
-			&i.Condition,
-			&i.Status,
-			&i.LastSeenAt,
-			&i.SchoolName,
 		); err != nil {
 			return nil, err
 		}

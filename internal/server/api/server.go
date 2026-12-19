@@ -51,6 +51,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 
 	// Kompyuterlar
 	mux.HandleFunc("GET /api/devices", s.user(s.listDevices))
+	mux.HandleFunc("GET /api/devices/facets", s.user(s.deviceFacets))
+	mux.HandleFunc("GET /api/devices/points", s.user(s.devicePoints))
 	mux.HandleFunc("GET /api/devices/{id}", s.device(s.getDevice))
 	mux.HandleFunc("PATCH /api/devices/{id}", s.device(s.patchDevice))
 	mux.HandleFunc("GET /api/devices/{id}/timeline", s.device(s.timeline))

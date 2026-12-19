@@ -73,6 +73,7 @@ type enrollRequest struct {
 	OSVersion    string                       `json:"os_version"`
 	AgentVersion string                       `json:"agent_version"`
 	Hardware     []protocol.HardwareComponent `json:"hardware"`
+	HardwareCaps []string                     `json:"hardware_caps"` // protocol.HardwareCaps (eski agentlarda yo'q)
 }
 
 func (e enrollRequest) validate() error {
@@ -128,7 +129,7 @@ func (s *Server) agentEnroll(w http.ResponseWriter, r *http.Request) error {
 		}
 		deviceID = store.UUIDString(id)
 		// Installer paytidagi hardware — keyingi taqqoslashlar uchun "asl holat"
-		_, err = ingest.SaveHardware(ctx, q, id, body.Hardware, time.Now())
+		_, err = ingest.SaveHardware(ctx, tx, id, body.Hardware, time.Now(), body.HardwareCaps)
 		return err
 	})
 	if err != nil {

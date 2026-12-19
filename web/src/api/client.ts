@@ -35,6 +35,17 @@ export function qs(params: Record<string, QueryValue>): string {
   return s ? `?${s}` : "";
 }
 
+/** Ko'p qiymatli parametrlar: {cpu_vendor: ["Intel", "AMD"], q: "pc"} -> "?cpu_vendor=Intel&cpu_vendor=AMD&q=pc" */
+export function qsMulti(params: Record<string, QueryValue | readonly string[]>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (Array.isArray(value)) value.forEach((v) => v !== "" && search.append(key, v));
+    else if (value !== undefined && value !== null && value !== "") search.set(key, String(value));
+  }
+  const s = search.toString();
+  return s ? `?${s}` : "";
+}
+
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const headers: Record<string, string> = {};
   const token = tokenStore.get();

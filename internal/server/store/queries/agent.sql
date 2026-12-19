@@ -50,7 +50,7 @@ WHERE id = $1;
 -- ---------------------------------------------------------------- hardware snapshot
 
 -- name: ListActiveComponents :many
-SELECT id, kind, serial, model, slot
+SELECT id, kind, serial, model, slot, type
 FROM hardware_components
 WHERE device_id = $1 AND removed_at IS NULL;
 
@@ -64,8 +64,11 @@ WHERE id = ANY(@ids::bigint[]);
 
 -- name: InsertComponent :exec
 INSERT INTO hardware_components
-    (device_id, kind, serial, model, vendor, slot, capacity_bytes, first_seen_at, last_seen_at)
-VALUES (@device_id, @kind, @serial, @model, @vendor, @slot, @capacity_bytes, @seen_at, @seen_at);
+    (device_id, kind, serial, model, vendor, slot, capacity_bytes, type, first_seen_at, last_seen_at)
+VALUES (@device_id, @kind, @serial, @model, @vendor, @slot, @capacity_bytes, @type, @seen_at, @seen_at);
+
+-- name: SetComponentType :exec
+UPDATE hardware_components SET type = @type WHERE id = @id;
 
 -- ---------------------------------------------------------------- software snapshot
 

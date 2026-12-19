@@ -89,6 +89,54 @@ export interface DeviceRow {
   status: DeviceStatus;
   last_seen_at: string | null;
   school_name: string;
+  // Kompyuterlar ro'yxatidagi qo'shimcha maydonlar (GET /api/devices). Bo'sh / null — ma'lumot yo'q.
+  school_id?: number;
+  district_name?: string;
+  region_name?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  cpu_vendor?: string;
+  cpu_gen?: string;
+  cpu_model?: string;
+  gpu_model?: string;
+  gpu_type?: string;
+  ram_gb?: number | null;
+  ram_type?: string;
+  disk_type?: string;
+  disk_gb?: number | null;
+  has_camera?: boolean | null;
+}
+
+/** GET /api/devices/facets — filtr bo'limi va undagi qiymatlar (kompyuterlar soni bilan). */
+export interface FacetValue {
+  key: string;
+  label: string;
+  meta?: string;
+  count: number;
+}
+export interface Facet {
+  id: string;
+  label: string;
+  values: FacetValue[];
+  more: number;
+}
+
+/** GET /api/devices/points — xarita: filtrga mos kompyuterlar maktab bo'yicha. */
+export interface DevicePoint {
+  school_id: number;
+  name: string;
+  lat: number;
+  lon: number;
+  total: number;
+  online: number;
+  no_connection: number;
+  offline: number;
+}
+export interface DevicePoints {
+  items: DevicePoint[];
+  located: number;
+  unlocated: number;
+  truncated: boolean;
 }
 
 export interface Page<T> {

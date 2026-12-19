@@ -73,7 +73,7 @@ internet bo'lmasa xarita fonsiz ishlaydi, qolgan hamma narsa ichki tarmoqda to'l
 | Tahlil | **hisobot konstruktori** — istalgan ko'rsatkichni istalgan kesimda (pastda) |
 | Hududlar | respublika → viloyat → tuman → maktab → kompyuterlar; xarita, saralanadigan jadval, CSV |
 | Tuzilmani boshqarish | viloyat, tuman, maktab qo'shish / tahrirlash / ko'chirish / o'chirish (pastda) |
-| Kompyuterlar | faset filtrlar (raqamlari bilan), qidiruv, tezkor ko'rish paneli, kartochka |
+| Kompyuterlar | uskuna va holat bo'yicha faset filtrlar (pastda), xarita, jadval, CSV, tezkor ko'rish, kartochka |
 | Ogohlantirishlar | kunlik dinamika, turlari, hududlar, "hal qilindi" belgilash, CSV |
 | Yangilanishlar | relizlar va bosqichma-bosqich tarqatish (faqat respublika) |
 
@@ -100,6 +100,27 @@ API: `GET /api/analytics/catalog`, `POST /api/analytics/query`, `GET /api/analyt
 Admin panel uni avtomatik ko'radi (frontendni o'zgartirish shart emas). SQL'ga faqat katalogdagi ifodalar kiradi,
 foydalanuvchi qiymatlari doim `$1, $2 ...` parametrlari orqali — SQL injection mumkin emas.
 `go test ./internal/server/e2e` katalogdagi har bir ko'rsatkich va kesim SQL'ini haqiqiy bazada tekshiradi.
+
+### Kompyuterlar: uskuna filtrlari
+
+Filtrlar: hudud, tuman, holat, texnik holat, operatsion tizim (Windows 10 / 11, Ubuntu 22.04 ...),
+protsessor ishlab chiqaruvchisi (Intel / AMD / Apple ...), protsessor avlodi ("Intel Core 8-avlod",
+"AMD Ryzen 5000", "Intel Celeron" ...), protsessor modeli, videokarta va uning turi (integratsiyalashgan /
+diskret), RAM hajmi va turi (DDR3 / DDR4 / DDR5 ...), disk turi (NVMe / SSD / HDD) va hajmi, kamera (bor / yo'q).
+Bir bo'lim ichida bir nechta qiymat — "yoki", bo'limlar orasida — "va". Har bo'limdagi raqam: qolgan
+filtrlar saqlangan holda shu qiymatni tanlasangiz nechta kompyuter chiqishi. Tanlov URL'da saqlanadi.
+
+* Agent xom nomlarni yuboradi (`Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz`), avlod va turni **server**
+  aniqlaydi (`internal/server/hwprofile`) va `device_hw_profile` jadvaliga yozadi. Qoida o'zgarsa
+  (`hwprofile.Logic` oshiriladi) — server ishga tushganda profillar fonda qayta hisoblanadi, agentlarni
+  yangilash shart emas.
+* RAM turi, disk turi va kamera faqat **shu o'zgarishdan keyin build qilingan agent**dan keladi. Eski agentli kompyuterlarda bu maydonlar
+  "Noma'lum" (kamera — "Agent tekshirmagan"); agent yangilangach birinchi inventarda (≤ 1 soat) to'ladi.
+* **Tartib muhim:** avval serverni, keyin agentlarni yangilang. Eski server `camera` komponentini
+  tanimaydi va yangi agentning butun inventarini rad etadi.
+* "Eskirgan protsessor" — Windows 11 talabiga mos kelmaydiganlar: Intel Core 7-avlod va undan eski,
+  Core 2; AMD Ryzen 1000 va undan oldingilar. Pentium / Celeron / Athlon hisobga olinmaydi (modelga bog'liq).
+* Kompyuterning xaritadagi joyi — maktab joylashuvi.
 
 ### Tuzilmani boshqarish (viloyat / tuman / maktab)
 

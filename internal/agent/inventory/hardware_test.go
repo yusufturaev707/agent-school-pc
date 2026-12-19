@@ -44,3 +44,26 @@ func TestPlaceholderSerialIsIgnored(t *testing.T) {
 		t.Fatal("placeholder serial tozalanmadi")
 	}
 }
+
+func TestEqualAndMemoryType(t *testing.T) {
+	a := []Component{{Kind: KindRAM, Serial: "R1", CapacityBytes: 8 << 30}}
+	b := []Component{{Kind: KindRAM, Serial: "R1", CapacityBytes: 8 << 30, Type: "DDR4"}}
+	if Equal(a, b) {
+		t.Error("turi farq qiladi — Equal false bo'lishi kerak")
+	}
+	if len(Diff(a, b)) != 0 {
+		t.Error("faqat turi qo'shilgan — bu almashtirish emas, ogohlantirish bo'lmasligi kerak")
+	}
+	cam := append(append([]Component{}, b...), Component{Kind: KindCamera, Model: "HD Webcam", Slot: "USB1"})
+	if len(Diff(b, cam)) != 0 {
+		t.Error("kamera ulanishi ogohlantirish bermasligi kerak")
+	}
+	for in, want := range map[string]string{"DDR4": "DDR4", "ddr4 sdram": "DDR4", "LPDDR4X": "LPDDR4", "DDR5": "DDR5", "Unknown": "", "Other": "", "DRAM": ""} {
+		if got := NormalizeMemoryType(in); got != want {
+			t.Errorf("NormalizeMemoryType(%q) = %q; kutilgan %q", in, got, want)
+		}
+	}
+	if MemoryTypeFromSMBIOS(26) != "DDR4" || MemoryTypeFromSMBIOS(34) != "DDR5" || MemoryTypeFromSMBIOS(24) != "DDR3" || MemoryTypeFromSMBIOS(0) != "" {
+		t.Error("SMBIOS kodlari noto'g'ri")
+	}
+}

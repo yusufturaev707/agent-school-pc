@@ -31,6 +31,7 @@ import (
 	"github.com/yusufturaev707/agent-school-pc/internal/server/auth"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/commands"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/config"
+	"github.com/yusufturaev707/agent-school-pc/internal/server/hwprofile"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/ingest"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/presence"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/store"
@@ -136,6 +137,14 @@ func serve(args []string) error {
 		return err
 	}
 	defer pool.Close()
+
+	// Uskuna profillari (filtrlar uchun): yangi migratsiyadan yoki hisoblash qoidasi o'zgargandan
+	// keyin — fonda, server ishini kutdirmasdan.
+	go func() {
+		if err := hwprofile.Backfill(ctx, pool, log); err != nil && ctx.Err() == nil {
+			log.Warn("uskuna profillarini hisoblab bo'lmadi", "err", err)
+		}
+	}()
 
 	ropts, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {

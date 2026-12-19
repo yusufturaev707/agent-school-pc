@@ -7,13 +7,15 @@ import (
 	"net"
 	"os/exec"
 	"strings"
+
+	"github.com/yusufturaev707/agent-school-pc/pkg/protocol"
 )
 
 // collectHardware — `system_profiler -json` asosida.
 // Apple Silicon'da RAM va disk SoC ichida — alohida serial yo'q, model+slot bo'yicha kuzatiladi.
 func collectHardware(ctx context.Context) ([]Component, error) {
 	out, err := exec.CommandContext(ctx, "system_profiler", "-json",
-		"SPHardwareDataType", "SPMemoryDataType", "SPNVMeDataType", "SPSerialATADataType", "SPDisplaysDataType").Output()
+		"SPHardwareDataType", "SPMemoryDataType", "SPNVMeDataType", "SPSerialATADataType", "SPDisplaysDataType", "SPCameraDataType").Output()
 	if err != nil {
 		return nil, fmt.Errorf("system_profiler: %w", err)
 	}
@@ -36,7 +38,8 @@ func collectHardware(ctx context.Context) ([]Component, error) {
 	for _, mem := range data["SPMemoryDataType"] {
 		items, _ := mem["_items"].([]any)
 		if len(items) == 0 { // Apple Silicon: bitta yozuv
-			comps = append(comps, Component{Kind: KindRAM, Model: s(mem, "dimm_type"), Vendor: s(mem, "dimm_manufacturer"), Slot: "SoC"})
+			comps = append(comps, Component{Kind: KindRAM, Model: s(mem, "dimm_type"), Vendor: s(mem, "dimm_manufacturer"), Slot: "SoC",
+				Type: NormalizeMemoryType(s(mem, "dimm_type"))})
 		}
 		for _, it := range items {
 			m, _ := it.(map[string]any)
@@ -44,7 +47,7 @@ func collectHardware(ctx context.Context) ([]Component, error) {
 				continue
 			}
 			comps = append(comps, Component{Kind: KindRAM, Serial: s(m, "dimm_serial_number"), Model: s(m, "dimm_part_number"),
-				Vendor: s(m, "dimm_manufacturer"), Slot: s(m, "_name")})
+				Vendor: s(m, "dimm_manufacturer"), Slot: s(m, "_name"), Type: NormalizeMemoryType(s(m, "dimm_type"))})
 		}
 	}
 	for _, key := range []string{"SPNVMeDataType", "SPSerialATADataType"} {
@@ -52,12 +55,20 @@ func collectHardware(ctx context.Context) ([]Component, error) {
 			items, _ := ctrl["_items"].([]any)
 			for _, it := range items {
 				m, _ := it.(map[string]any)
-				comps = append(comps, Component{Kind: KindDisk, Serial: s(m, "device_serial"), Model: s(m, "device_model"), Slot: s(m, "bsd_name")})
+				t := protocol.DiskNVMe
+				if key == "SPSerialATADataType" {
+					t = map[string]string{"Solid State": protocol.DiskSSD, "Rotational": protocol.DiskHDD}[s(m, "spsata_medium_type")]
+				}
+				comps = append(comps, Component{Kind: KindDisk, Serial: s(m, "device_serial"), Model: s(m, "device_model"), Slot: s(m, "bsd_name"), Type: t})
 			}
 		}
 	}
 	for _, g := range data["SPDisplaysDataType"] {
 		comps = append(comps, Component{Kind: KindGPU, Model: s(g, "sppci_model"), Vendor: s(g, "spdisplays_vendor"), Slot: s(g, "sppci_bus")})
+	}
+
+	for _, c := range data["SPCameraDataType"] {
+		comps = append(comps, Component{Kind: KindCamera, Model: s(c, "_name"), Slot: firstNonEmpty(s(c, "spcamera_unique-id"), s(c, "_name"))})
 	}
 
 	ifaces, _ := net.Interfaces()

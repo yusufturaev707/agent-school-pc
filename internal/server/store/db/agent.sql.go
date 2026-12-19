@@ -189,8 +189,8 @@ func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) (int64
 
 const insertComponent = `-- name: InsertComponent :exec
 INSERT INTO hardware_components
-    (device_id, kind, serial, model, vendor, slot, capacity_bytes, first_seen_at, last_seen_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+    (device_id, kind, serial, model, vendor, slot, capacity_bytes, type, first_seen_at, last_seen_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
 `
 
 type InsertComponentParams struct {
@@ -201,6 +201,7 @@ type InsertComponentParams struct {
 	Vendor        string      `json:"vendor"`
 	Slot          string      `json:"slot"`
 	CapacityBytes *int64      `json:"capacity_bytes"`
+	Type          string      `json:"type"`
 	SeenAt        time.Time   `json:"seen_at"`
 }
 
@@ -213,6 +214,7 @@ func (q *Queries) InsertComponent(ctx context.Context, arg InsertComponentParams
 		arg.Vendor,
 		arg.Slot,
 		arg.CapacityBytes,
+		arg.Type,
 		arg.SeenAt,
 	)
 	return err
@@ -299,7 +301,7 @@ func (q *Queries) InsertUpdateEvent(ctx context.Context, arg InsertUpdateEventPa
 
 const listActiveComponents = `-- name: ListActiveComponents :many
 
-SELECT id, kind, serial, model, slot
+SELECT id, kind, serial, model, slot, type
 FROM hardware_components
 WHERE device_id = $1 AND removed_at IS NULL
 `
@@ -310,6 +312,7 @@ type ListActiveComponentsRow struct {
 	Serial string `json:"serial"`
 	Model  string `json:"model"`
 	Slot   string `json:"slot"`
+	Type   string `json:"type"`
 }
 
 // ---------------------------------------------------------------- hardware snapshot
@@ -328,6 +331,7 @@ func (q *Queries) ListActiveComponents(ctx context.Context, deviceID pgtype.UUID
 			&i.Serial,
 			&i.Model,
 			&i.Slot,
+			&i.Type,
 		); err != nil {
 			return nil, err
 		}
@@ -491,6 +495,20 @@ type RemoveComponentsParams struct {
 
 func (q *Queries) RemoveComponents(ctx context.Context, arg RemoveComponentsParams) error {
 	_, err := q.db.Exec(ctx, removeComponents, arg.RemovedAt, arg.Ids)
+	return err
+}
+
+const setComponentType = `-- name: SetComponentType :exec
+UPDATE hardware_components SET type = $1 WHERE id = $2
+`
+
+type SetComponentTypeParams struct {
+	Type string `json:"type"`
+	ID   int64  `json:"id"`
+}
+
+func (q *Queries) SetComponentType(ctx context.Context, arg SetComponentTypeParams) error {
+	_, err := q.db.Exec(ctx, setComponentType, arg.Type, arg.ID)
 	return err
 }
 

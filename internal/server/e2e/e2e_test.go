@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
@@ -36,6 +37,7 @@ import (
 	"github.com/yusufturaev707/agent-school-pc/internal/server/api"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/auth"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/commands"
+	"github.com/yusufturaev707/agent-school-pc/internal/server/hwprofile"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/ingest"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/presence"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/store"
@@ -599,6 +601,9 @@ func TestAnalytics(t *testing.T) {
 	}
 	a, b := newDevice("AN-1", "online"), newDevice("AN-2", "offline")
 	e.exec(`INSERT INTO hardware_components (device_id, kind, model, capacity_bytes) VALUES ($1, 'ram', 'DDR4', 8589934592), ($1, 'cpu', 'Intel i3', NULL)`, a)
+	if err := hwprofile.Backfill(ctx, e.pool, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil { // uskuna kesimlari profildan o'qiladi
+		t.Fatal(err)
+	}
 	today := time.Now().In(api.Tashkent)
 	at := time.Date(today.Year(), today.Month(), today.Day(), 9, 0, 0, 0, api.Tashkent)
 	for i, dev := range []string{a, b} {
@@ -629,7 +634,7 @@ func TestAnalytics(t *testing.T) {
 	for _, row := range r.Rows {
 		got[row.Dims[0]["label"]] = [2]float64{*row.Values[0], *row.Values[1]}
 	}
-	if got["5–8 GB"] != [2]float64{1, 1} || got["Noma'lum"] != [2]float64{1, 0} {
+	if got["8 GB"] != [2]float64{1, 1} || got["Noma'lum"] != [2]float64{1, 0} {
 		t.Fatalf("RAM kesimi: %+v", got)
 	}
 
@@ -911,4 +916,178 @@ func TestOrg(t *testing.T) {
 	if e.count(`SELECT count(*) FROM schools WHERE id = $1`, school.ID) != 0 {
 		t.Fatal("maktab o'chmadi")
 	}
+}
+
+// TestDeviceFilters — uskuna profili (enrollment va inventar) hamda Kompyuterlar sahifasi filtrlari.
+func TestDeviceFilters(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var regionID int
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM regions WHERE code = $1`, "r"+e.suffix).Scan(&regionID)
+
+	enroll := func(host string, caps []string, hw []protocol.HardwareComponent) string {
+		var out enrolled
+		e.call("POST", "/api/agent/enroll", "enroll", map[string]any{
+			"school_id": e.schoolID(), "hostname": host, "os": "windows", "os_version": "Windows 11 Pro 24H2 (build 26100)",
+			"agent_version": "1.1.0", "hardware": hw, "hardware_caps": caps,
+		}, 200, &out)
+		return out.DeviceID
+	}
+	// Yangi agent: RAM/disk turi va kamera bilan
+	intel := enroll("HW-INTEL", protocol.HardwareCaps, []protocol.HardwareComponent{
+		{Kind: protocol.HWCPU, Model: "Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz", Vendor: "GenuineIntel"},
+		{Kind: protocol.HWGPU, Model: "Intel(R) UHD Graphics 630", Vendor: "Intel Corporation"},
+		{Kind: protocol.HWRAM, Serial: "R1", Slot: "DIMM0", CapacityBytes: 4 << 30, Type: "DDR4"},
+		{Kind: protocol.HWRAM, Serial: "R2", Slot: "DIMM1", CapacityBytes: 4 << 30, Type: "DDR4"},
+		{Kind: protocol.HWDisk, Serial: "D1", Model: "KINGSTON SA400S37240G", CapacityBytes: 240_057_409_536, Type: protocol.DiskSSD},
+		{Kind: protocol.HWCamera, Model: "HD Webcam", Slot: `USB\VID_0C45`},
+	})
+	// Eski agent: turlar va kamera tekshiruvi yo'q
+	amd := enroll("HW-AMD", nil, []protocol.HardwareComponent{
+		{Kind: protocol.HWCPU, Model: "AMD Ryzen 5 3600 6-Core Processor", Vendor: "AuthenticAMD"},
+		{Kind: protocol.HWGPU, Model: "Radeon RX 580 Series", Vendor: "Advanced Micro Devices, Inc."},
+		{Kind: protocol.HWRAM, Serial: "R3", Slot: "DIMM0", CapacityBytes: 16 << 30},
+		{Kind: protocol.HWDisk, Serial: "D2", Model: "ST1000DM010", CapacityBytes: 1_000_204_886_016},
+	})
+
+	type profile struct {
+		vendor, gen, gpuType, ramType, diskType string
+		ram, disk                               *int32
+		camera                                  *bool
+	}
+	read := func(id string) profile {
+		var p profile
+		err := e.pool.QueryRow(ctx, `SELECT cpu_vendor, cpu_gen, gpu_type, ram_type, disk_type, ram_gb, disk_gb, has_camera
+			FROM device_hw_profile WHERE device_id = $1`, id).Scan(&p.vendor, &p.gen, &p.gpuType, &p.ramType, &p.diskType, &p.ram, &p.disk, &p.camera)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := read(intel)
+	if p.vendor != "Intel" || p.gen != "Intel Core 8-avlod" || p.gpuType != "integrated" || p.ramType != "DDR4" ||
+		p.diskType != "SSD" || *p.ram != 8 || *p.disk != 240 || p.camera == nil || !*p.camera {
+		t.Fatalf("Intel profili: %+v", p)
+	}
+	p = read(amd)
+	if p.vendor != "AMD" || p.gen != "AMD Ryzen 3000" || p.gpuType != "discrete" || p.ramType != "" || *p.ram != 16 || p.camera != nil {
+		t.Fatalf("AMD profili (eski agent: kamera noma'lum): %+v", p)
+	}
+
+	// Agent yangilandi: o'sha komponentlar, endi turlari bilan — tur yoziladi, profil qayta hisoblanadi
+	_, err := ingest.SaveHardware(ctx, e.pool, mustUUID(t, amd), []protocol.HardwareComponent{
+		{Kind: protocol.HWCPU, Model: "AMD Ryzen 5 3600 6-Core Processor", Vendor: "AuthenticAMD"},
+		{Kind: protocol.HWGPU, Model: "Radeon RX 580 Series", Vendor: "Advanced Micro Devices, Inc."},
+		{Kind: protocol.HWRAM, Serial: "R3", Slot: "DIMM0", CapacityBytes: 16 << 30, Type: "DDR4"},
+		{Kind: protocol.HWDisk, Serial: "D2", Model: "ST1000DM010", CapacityBytes: 1_000_204_886_016, Type: protocol.DiskHDD},
+	}, time.Now(), protocol.HardwareCaps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM hardware_components WHERE device_id = $1`, amd); n != 4 {
+		t.Fatalf("tur o'zgarishi yangi komponent yaratmasligi kerak: %d", n)
+	}
+	p = read(amd)
+	if p.ramType != "DDR4" || p.diskType != "HDD" || *p.disk != 1000 || p.camera == nil || *p.camera {
+		t.Fatalf("yangilangan AMD profili: %+v", p)
+	}
+
+	// --- ro'yxat: bitta bo'lim ichida YOKI, bo'limlar orasida VA
+	scope := fmt.Sprintf("level=region&id=%d", regionID)
+	type page struct {
+		Items []map[string]any `json:"items"`
+		Total int              `json:"total"`
+	}
+	list := func(filter string) page {
+		var pg page
+		e.call("GET", "/api/devices?"+scope+"&"+filter, "", nil, 200, &pg)
+		return pg
+	}
+	cases := map[string]int{
+		"cpu_vendor=Intel":                      1,
+		"cpu_vendor=Intel&cpu_vendor=AMD":       2,
+		"cpu_vendor=AMD&ram_type=DDR4":          1,
+		"cpu_vendor=Intel&disk_type=HDD":        0,
+		"camera=yes":                            1,
+		"camera=no":                             1,
+		"ram_size=8&disk_size=240":              1,
+		"gpu_type=discrete":                     1,
+		"os_name=Windows+11":                    2,
+		"cpu_gen=Intel+Core+8-avlod&q=hw-intel": 1,
+		"q=HW_":                                 0, // "_" — oddiy belgi, LIKE shabloni emas
+	}
+	for f, want := range cases {
+		if got := list(f).Total; got != want {
+			t.Errorf("%s: %d ta, kutilgan %d", f, got, want)
+		}
+	}
+	row := list("cpu_vendor=Intel").Items[0]
+	if row["hostname"] != "HW-INTEL" || row["cpu_model"] != "Core i5-8400" || row["ram_gb"] != float64(8) || row["has_camera"] != true || row["school_name"] != "Test maktab" {
+		t.Fatalf("ro'yxat qatori: %v", row)
+	}
+	e.call("GET", "/api/devices?"+scope+"&sort=nope", "", nil, 422, nil)
+
+	// --- xarita: maktab nuqtalari (joylashuvi yo'q maktab — alohida sanaladi)
+	var pts struct {
+		Items     []map[string]any `json:"items"`
+		Located   int              `json:"located"`
+		Unlocated int              `json:"unlocated"`
+	}
+	e.call("GET", "/api/devices/points?"+scope+"&cpu_vendor=Intel", "", nil, 200, &pts)
+	if len(pts.Items) != 0 || pts.Unlocated != 1 {
+		t.Fatalf("joylashuvsiz maktab: %+v", pts)
+	}
+	e.exec(`UPDATE schools SET latitude = 41.3, longitude = 69.25 WHERE id = $1`, e.schoolID())
+	e.call("GET", "/api/devices/points?"+scope, "", nil, 200, &pts)
+	if len(pts.Items) != 1 || pts.Located != 2 || pts.Items[0]["total"] != float64(2) || pts.Items[0]["lat"] != 41.3 {
+		t.Fatalf("xarita nuqtalari: %+v", pts)
+	}
+
+	// --- fasetlar: bo'lim o'z tanlovisiz sanaladi (AMD ham ko'rinadi), qolgan bo'limlar — tanlov bilan
+	var fc struct {
+		Facets []struct {
+			ID     string `json:"id"`
+			Values []struct {
+				Key   string `json:"key"`
+				Label string `json:"label"`
+				Count int    `json:"count"`
+			} `json:"values"`
+		} `json:"facets"`
+	}
+	e.call("GET", "/api/devices/facets?"+scope+"&cpu_vendor=Intel", "", nil, 200, &fc)
+	got := map[string]map[string]int{}
+	labels := map[string]string{}
+	for _, f := range fc.Facets {
+		got[f.ID] = map[string]int{}
+		for _, v := range f.Values {
+			got[f.ID][v.Key] = v.Count
+			labels[f.ID+"="+v.Key] = v.Label
+		}
+	}
+	if got["cpu_vendor"]["Intel"] != 1 || got["cpu_vendor"]["AMD"] != 1 {
+		t.Errorf("cpu_vendor fasetida ikkala qiymat ham bo'lishi kerak: %v", got["cpu_vendor"])
+	}
+	if len(got["ram_type"]) != 1 || got["ram_type"]["DDR4"] != 1 || got["disk_type"]["HDD"] != 0 {
+		t.Errorf("boshqa fasetlar Intel filtri bilan: ram_type=%v disk_type=%v", got["ram_type"], got["disk_type"])
+	}
+	if labels["camera=yes"] != "Bor" || labels["disk_size=240"] != "240 GB" || labels["gpu_type=integrated"] != "Integratsiyalashgan" {
+		t.Errorf("faset nomlari: %v", labels)
+	}
+	e.call("GET", "/api/devices/facets?"+scope+"&cpu_vendor=AMD", "", nil, 200, &fc)
+	for _, f := range fc.Facets {
+		for _, v := range f.Values {
+			if f.ID == "disk_size" && v.Key == "1000" && v.Label != "1 TB" {
+				t.Errorf("1000 GB disk nomi: %q", v.Label)
+			}
+		}
+	}
+}
+
+func mustUUID(t *testing.T, s string) pgtype.UUID {
+	t.Helper()
+	var u pgtype.UUID
+	if err := u.Scan(s); err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

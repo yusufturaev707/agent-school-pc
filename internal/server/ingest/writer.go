@@ -220,7 +220,7 @@ func writeBatch(ctx context.Context, tx pgx.Tx, items []Item) ([]model.Dashboard
 				OsVersion: truncate(s.OSVersion, 255), Hostname: truncate(s.Hostname, 255),
 			})
 		case it.Inventory != nil:
-			err = saveInventory(ctx, q, it)
+			err = saveInventory(ctx, tx, q, it)
 		}
 		if err != nil {
 			return nil, err
@@ -296,10 +296,10 @@ func saveUpdateStatus(ctx context.Context, q *db.Queries, it Item, alerts *[]mod
 	})
 }
 
-func saveInventory(ctx context.Context, q *db.Queries, it Item) error {
+func saveInventory(ctx context.Context, tx pgx.Tx, q *db.Queries, it Item) error {
 	inv := it.Inventory
 	if inv.Hardware != nil {
-		if _, err := SaveHardware(ctx, q, it.Dev.UUID, inv.Hardware, it.TS); err != nil {
+		if _, err := SaveHardware(ctx, tx, it.Dev.UUID, inv.Hardware, it.TS, inv.Caps); err != nil {
 			return err
 		}
 	}

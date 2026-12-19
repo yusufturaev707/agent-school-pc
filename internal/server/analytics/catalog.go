@@ -10,7 +10,6 @@
 package analytics
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -197,42 +196,23 @@ var metrics = []*metric{
 }
 
 // joins — kesimlar uchun qo'shimcha JOIN'lar (shu tartibda qo'shiladi).
-var joinOrder = []string{"region", "district", "school", "cpu", "ram", "disk"}
+var joinOrder = []string{"region", "district", "school", "hw"}
 
 var joins = map[string]string{
 	"region":   "JOIN regions r ON r.id = d.region_id",
 	"district": "JOIN districts ds ON ds.id = d.district_id",
 	"school":   "JOIN schools sc ON sc.id = d.school_id",
-	"cpu": "LEFT JOIN LATERAL (SELECT h.model FROM hardware_components h " +
-		"WHERE h.device_id = d.id AND h.kind = 'cpu' AND h.removed_at IS NULL ORDER BY h.id LIMIT 1) cpu ON TRUE",
-	"ram": "LEFT JOIN LATERAL (SELECT sum(h.capacity_bytes) AS bytes FROM hardware_components h " +
-		"WHERE h.device_id = d.id AND h.kind = 'ram' AND h.removed_at IS NULL) ram ON TRUE",
-	"disk": "LEFT JOIN LATERAL (SELECT sum(h.capacity_bytes) AS bytes FROM hardware_components h " +
-		"WHERE h.device_id = d.id AND h.kind = 'disk' AND h.removed_at IS NULL) disk ON TRUE",
+	// Uskuna profili — komponentlardan oldindan hisoblangan (internal/server/hwprofile)
+	"hw": "LEFT JOIN device_hw_profile hp ON hp.device_id = d.id",
 }
 
-const gib = "1073741824.0"
-
-// sizeBucket — bayt hajmini tartiblangan guruhlarga ajratadi (kalit — tartib raqami).
-func sizeBucket(col string, edgesGB []int, labels []string) (key, name string) {
-	key = "CASE WHEN " + col + " IS NULL THEN 0"
-	name = "CASE WHEN " + col + " IS NULL THEN 'Noma''lum'"
-	for i, e := range edgesGB {
-		cond := " WHEN " + col + " / " + gib + " < " + strconv.Itoa(e) + ".5"
-		key += cond + " THEN " + strconv.Itoa(i+1)
-		name += cond + " THEN " + sqlString(labels[i])
-	}
-	key += " ELSE " + strconv.Itoa(len(edgesGB)+1) + " END"
-	name += " ELSE " + sqlString(labels[len(labels)-1]) + " END"
-	return key, name
-}
+// unknown — bo'sh matnli qiymat "Noma'lum" bo'lib ko'rinadi (filtr kaliti ham shu).
+func unknown(col string) string { return "coalesce(nullif(" + col + ", ''), 'Noma''lum')" }
 
 var dimensions = buildDimensions()
 
 func buildDimensions() []*dimension {
-	ramKey, ramName := sizeBucket("ram.bytes", []int{2, 4, 8, 16}, []string{"2 GB gacha", "3–4 GB", "5–8 GB", "9–16 GB", "16 GB dan ko'p"})
-	diskKey, diskName := sizeBucket("disk.bytes", []int{128, 256, 512, 1024}, []string{"128 GB gacha", "129–256 GB", "257–512 GB", "513 GB – 1 TB", "1 TB dan ko'p"})
-
+	hw := []string{"hw"}
 	return []*dimension{
 		// --- joylashuv
 		{ID: "region", Label: "Hudud", Group: "Joylashuv", key: "d.region_id", name: "r.name", meta: "r.code", joins: []string{"region"}},
@@ -244,13 +224,35 @@ func buildDimensions() []*dimension {
 			name: "CASE d.status WHEN 'online' THEN 'Onlayn' WHEN 'offline' THEN 'O''chiq' ELSE 'Aloqa yo''q' END"},
 		{ID: "condition", Label: "Texnik holat", Group: "Qurilma", key: "d.condition",
 			name: "CASE d.condition WHEN 'working' THEN 'Ishchi' ELSE 'Buzuq' END"},
-		{ID: "os", Label: "Operatsion tizim", Group: "Qurilma", key: "d.os",
+		{ID: "os", Label: "OS oilasi", Group: "Qurilma", key: "d.os",
 			name: "CASE d.os WHEN 'windows' THEN 'Windows' WHEN 'linux' THEN 'Linux' ELSE 'macOS' END"},
+		// "Windows 11 Pro 26H2 (build 26300)" → "Windows 11"; "Ubuntu 22.04.4 LTS" → "Ubuntu 22.04"; "macOS 14.5" → "macOS 14"
+		{ID: "os_name", Label: "Operatsion tizim", Group: "Qurilma", key: "CASE d.os " +
+			"WHEN 'windows' THEN coalesce(substring(d.os_version FROM '^(Windows(?: Server)? \\S+)'), 'Windows') " +
+			"WHEN 'macos' THEN coalesce(substring(d.os_version FROM '^(macOS \\d+)'), 'macOS') " +
+			"ELSE coalesce(substring(d.os_version FROM '^([^0-9]*[0-9]+(?:\\.[0-9]+)?)'), nullif(d.os_version, ''), 'Linux') END"},
 		{ID: "os_version", Label: "OS versiyasi", Group: "Qurilma", key: "coalesce(nullif(d.os_version, ''), 'Noma''lum')"},
 		{ID: "agent_version", Label: "Agent versiyasi", Group: "Qurilma", key: "coalesce(nullif(d.agent_version, ''), 'Noma''lum')"},
-		{ID: "cpu_model", Label: "Protsessor", Group: "Qurilma", key: "coalesce(nullif(cpu.model, ''), 'Noma''lum')", joins: []string{"cpu"}},
-		{ID: "ram_size", Label: "RAM hajmi", Group: "Qurilma", key: ramKey, name: ramName, joins: []string{"ram"}},
-		{ID: "disk_size", Label: "Disk hajmi", Group: "Qurilma", key: diskKey, name: diskName, joins: []string{"disk"}},
+		{ID: "camera", Label: "Kamera", Group: "Qurilma", joins: hw,
+			key:  "CASE hp.has_camera WHEN TRUE THEN 'yes' WHEN FALSE THEN 'no' ELSE 'unknown' END",
+			name: "CASE hp.has_camera WHEN TRUE THEN 'Bor' WHEN FALSE THEN 'Yo''q' ELSE 'Noma''lum' END"},
+
+		// --- uskuna (device_hw_profile). Kalit — filtr qiymati; meta — tartiblash uchun.
+		{ID: "cpu_vendor", Label: "Protsessor ishlab chiqaruvchisi", Group: "Uskuna", key: unknown("hp.cpu_vendor"), joins: hw},
+		{ID: "cpu_gen", Label: "Protsessor avlodi", Group: "Uskuna", key: unknown("hp.cpu_gen"),
+			meta: "coalesce(hp.cpu_vendor, '') || ':' || lpad((coalesce(hp.cpu_gen_sort, -1) + 10)::text, 4, '0')", joins: hw},
+		{ID: "cpu_model", Label: "Protsessor modeli", Group: "Uskuna", key: unknown("hp.cpu_model"), joins: hw},
+		{ID: "gpu_model", Label: "Videokarta", Group: "Uskuna", key: unknown("hp.gpu_model"), joins: hw},
+		{ID: "gpu_type", Label: "Videokarta turi", Group: "Uskuna", key: unknown("hp.gpu_type"), joins: hw,
+			name: "CASE hp.gpu_type WHEN 'integrated' THEN 'Integratsiyalashgan' WHEN 'discrete' THEN 'Diskret' ELSE 'Noma''lum' END"},
+		{ID: "ram_size", Label: "RAM hajmi", Group: "Uskuna", key: "coalesce(hp.ram_gb, 0)", joins: hw,
+			name: "CASE WHEN hp.ram_gb IS NULL THEN 'Noma''lum' ELSE hp.ram_gb || ' GB' END"},
+		{ID: "ram_type", Label: "RAM turi", Group: "Uskuna", key: unknown("hp.ram_type"), joins: hw},
+		{ID: "disk_type", Label: "Disk turi", Group: "Uskuna", key: unknown("hp.disk_type"), joins: hw,
+			name: "CASE hp.disk_type WHEN 'NVMe' THEN 'NVMe SSD' WHEN 'SSD' THEN 'SSD' WHEN 'HDD' THEN 'HDD' ELSE 'Noma''lum' END"},
+		{ID: "disk_size", Label: "Disk hajmi", Group: "Uskuna", key: "coalesce(hp.disk_gb, 0)", joins: hw,
+			name: "CASE WHEN hp.disk_gb IS NULL THEN 'Noma''lum' WHEN hp.disk_gb >= 1000 THEN " +
+				"trim(trailing '.' FROM trim(trailing '0' FROM round(hp.disk_gb / 1000.0, 1)::text)) || ' TB' ELSE hp.disk_gb || ' GB' END"},
 
 		// --- vaqt
 		{ID: "day", Label: "Kun", Group: "Vaqt", Time: true, key: "to_char(date_trunc('day', {t}), 'YYYY-MM-DD')"},

@@ -72,7 +72,7 @@ func TestBuildIsParameterized(t *testing.T) {
 	if strings.Contains(b.sql, evil) || strings.Contains(b.sql, "DROP") {
 		t.Fatalf("foydalanuvchi qiymati SQL matniga tushdi:\n%s", b.sql)
 	}
-	for _, want := range []string{"FROM app_usage_daily f", "LEFT JOIN LATERAL", "d.region_id = $3", "= ANY($4::text[])", "= ANY($5::text[])", "GROUP BY k0, l0, x0, k1, l1, x1"} {
+	for _, want := range []string{"FROM app_usage_daily f", "LEFT JOIN device_hw_profile hp", "d.region_id = $3", "= ANY($4::text[])", "= ANY($5::text[])", "GROUP BY k0, l0, x0, k1, l1, x1"} {
 		if !strings.Contains(b.sql, want) {
 			t.Errorf("SQL'da %q yo'q:\n%s", want, b.sql)
 		}

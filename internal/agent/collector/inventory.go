@@ -75,7 +75,9 @@ func (c *Collector) checkHardware(ctx context.Context, force bool) {
 			c.emit.HWAlert(protocol.HWAlert{Change: ch.Change, Kind: ch.Kind, Old: ch.Old, New: ch.New})
 		}
 	}
-	if len(changes) > 0 || force || !ok {
+	// Almashtirish bo'lmasa ham ro'yxat o'zgargan bo'lishi mumkin (RAM/disk turi, kamera) —
+	// server filtrlari yangi ma'lumotni ko'rishi uchun inventar qayta yuboriladi.
+	if len(changes) > 0 || force || !ok || !inventory.Equal(last, current) {
 		c.emit.Inventory(current, nil)
 		writeJSON(lastPath, current)
 	}

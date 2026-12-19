@@ -52,7 +52,11 @@ func (e *Emitter) EmitAt(kind string, ts time.Time, payload any) {
 // Inventory — hardware va/yoki dasturlar ro'yxati (snapshot).
 func (e *Emitter) Inventory(hw []protocol.HardwareComponent, sw *protocol.SoftwareList) {
 	now := time.Now().UTC()
-	e.append(buffer.Critical, now, protocol.Inventory{EventID: protocol.NewULID(), TS: now, Hardware: hw, Software: sw})
+	inv := protocol.Inventory{EventID: protocol.NewULID(), TS: now, Hardware: hw, Software: sw}
+	if hw != nil {
+		inv.Caps = protocol.HardwareCaps
+	}
+	e.append(buffer.Critical, now, inv)
 }
 
 // HWAlert — komponent o'zgardi yoki yo'qoldi (darhol ogohlantirish).

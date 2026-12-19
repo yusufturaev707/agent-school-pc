@@ -2,11 +2,13 @@ package ingest
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/yusufturaev707/agent-school-pc/internal/server/hwprofile"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/store/db"
 	"github.com/yusufturaev707/agent-school-pc/pkg/protocol"
 )
@@ -17,18 +19,25 @@ import (
 // HardwareResult — snapshot natijasi.
 type HardwareResult struct{ Added, Removed int }
 
-// SaveHardware — joriy komponentlarni yangilaydi: yangilarini qo'shadi, yo'qolganlariga removed_at qo'yadi.
+// SaveHardware — joriy komponentlarni yangilaydi: yangilarini qo'shadi, yo'qolganlariga removed_at qo'yadi,
+// so'ng kompyuterning uskuna profilini (device_hw_profile) qayta hisoblaydi.
 // Komponent kaliti: kind + serial (serial bo'lmasa — model|slot), agentdagi Key() bilan bir xil.
-func SaveHardware(ctx context.Context, q *db.Queries, deviceID pgtype.UUID, components []protocol.HardwareComponent, seenAt time.Time) (HardwareResult, error) {
+// caps — agent imkoniyatlari (Inventory.Caps): "camera" bo'lmasa, kamera holati noma'lum qoladi.
+func SaveHardware(ctx context.Context, tx db.DBTX, deviceID pgtype.UUID, components []protocol.HardwareComponent, seenAt time.Time, caps []string) (HardwareResult, error) {
 	var res HardwareResult
+	q := db.New(tx)
 	existing, err := q.ListActiveComponents(ctx, deviceID)
 	if err != nil {
 		return res, err
 	}
-	existingByKey := make(map[string]int64, len(existing))
+	type stored struct {
+		id  int64
+		typ string
+	}
+	existingByKey := make(map[string]stored, len(existing))
 	for _, e := range existing {
 		c := protocol.HardwareComponent{Kind: e.Kind, Serial: e.Serial, Model: e.Model, Slot: e.Slot}
-		existingByKey[c.Key()] = e.ID
+		existingByKey[c.Key()] = stored{e.ID, e.Type}
 	}
 
 	current := make(map[string]bool, len(components))
@@ -37,13 +46,20 @@ func SaveHardware(ctx context.Context, q *db.Queries, deviceID pgtype.UUID, comp
 		// DB'ga qanday yozilsa, kalit ham shundan hisoblanadi (aks holda har safar "yangi" bo'lib ko'rinadi)
 		c.Serial = truncate(strings.TrimSpace(c.Serial), 256)
 		c.Model, c.Vendor, c.Slot = truncate(c.Model, 256), truncate(c.Vendor, 256), truncate(c.Slot, 128)
+		c.Type = truncate(strings.TrimSpace(c.Type), 32)
 		key := c.Key()
 		if current[key] {
 			continue // bir xil komponent ikki marta kelgan
 		}
 		current[key] = true
-		if id, ok := existingByKey[key]; ok {
-			touched = append(touched, id)
+		if e, ok := existingByKey[key]; ok {
+			touched = append(touched, e.id)
+			// Agent yangilanib turini ham aniqlay boshladi (yoki aniqroq bildi) — komponent o'sha, faqat turi yoziladi
+			if c.Type != "" && c.Type != e.typ {
+				if err := q.SetComponentType(ctx, db.SetComponentTypeParams{Type: c.Type, ID: e.id}); err != nil {
+					return res, err
+				}
+			}
 			continue
 		}
 		res.Added++
@@ -54,7 +70,7 @@ func SaveHardware(ctx context.Context, q *db.Queries, deviceID pgtype.UUID, comp
 		}
 		if err := q.InsertComponent(ctx, db.InsertComponentParams{
 			DeviceID: deviceID, Kind: c.Kind, Serial: c.Serial, Model: c.Model,
-			Vendor: c.Vendor, Slot: c.Slot, CapacityBytes: capacity, SeenAt: seenAt,
+			Vendor: c.Vendor, Slot: c.Slot, CapacityBytes: capacity, Type: c.Type, SeenAt: seenAt,
 		}); err != nil {
 			return res, err
 		}
@@ -66,9 +82,9 @@ func SaveHardware(ctx context.Context, q *db.Queries, deviceID pgtype.UUID, comp
 	}
 
 	var removed []int64
-	for key, id := range existingByKey {
+	for key, e := range existingByKey {
 		if !current[key] {
-			removed = append(removed, id)
+			removed = append(removed, e.id)
 		}
 	}
 	if len(removed) > 0 {
@@ -76,6 +92,9 @@ func SaveHardware(ctx context.Context, q *db.Queries, deviceID pgtype.UUID, comp
 		if err := q.RemoveComponents(ctx, db.RemoveComponentsParams{RemovedAt: &seenAt, Ids: removed}); err != nil {
 			return res, err
 		}
+	}
+	if err := hwprofile.Refresh(ctx, tx, deviceID, slices.Contains(caps, protocol.CapCamera)); err != nil {
+		return res, err
 	}
 	return res, nil
 }

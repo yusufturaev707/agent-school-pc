@@ -101,6 +101,9 @@ type Inventory struct {
 	TS       time.Time           `json:"ts"`
 	Hardware []HardwareComponent `json:"hardware,omitempty"`
 	Software *SoftwareList       `json:"software,omitempty"`
+	// Caps — agent nimalarni tekshira oladi (HardwareCaps). Masalan "camera" bo'lmasa, ro'yxatda
+	// kamera yo'qligi "kamera yo'q" degani emas — agent eski, kamerani umuman tekshirmaydi.
+	Caps []string `json:"caps,omitempty"`
 }
 
 // HWAlert — komponent almashtirildi / olib qo'yildi / qo'shildi.

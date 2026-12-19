@@ -87,7 +87,7 @@ func Run(ctx context.Context, paths platform.Paths, opts Options) error {
 	hostname, _ := os.Hostname()
 	req := map[string]any{
 		"school_id": schoolID, "hostname": hostname, "os": osName(), "os_version": platform.OSVersion(),
-		"agent_version": version.Version, "hardware": hardware,
+		"agent_version": version.Version, "hardware": hardware, "hardware_caps": protocol.HardwareCaps,
 	}
 	var resp enrollResponse
 	if err := api.do(ctx, http.MethodPost, "/api/agent/enroll", req, &resp); err != nil {

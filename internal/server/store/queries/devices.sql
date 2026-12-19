@@ -1,34 +1,6 @@
--- Admin panel: kompyuterlar ro'yxati va bitta kompyuter bo'yicha ma'lumotlar.
---
--- Ierarxiya filtri (scope): region_id / district_id / school_id dan ko'pi bilan bittasi
--- beriladi, qolganlari NULL. Pool `plan_cache_mode=force_custom_plan` bilan ochiladi —
--- shunda PostgreSQL har so'rovni aniq qiymatlar bilan rejalashtiradi va indeks ishlatadi.
-
--- name: CountDevices :one
-SELECT count(*)
-FROM devices dv
-WHERE dv.uninstalled_at IS NULL
-  AND (sqlc.narg('region_id')::smallint IS NULL OR dv.region_id = sqlc.narg('region_id'))
-  AND (sqlc.narg('district_id')::int IS NULL OR dv.district_id = sqlc.narg('district_id'))
-  AND (sqlc.narg('school_id')::int IS NULL OR dv.school_id = sqlc.narg('school_id'))
-  AND (sqlc.narg('status')::device_status IS NULL OR dv.status = sqlc.narg('status'))
-  AND (sqlc.narg('condition')::device_condition IS NULL OR dv.condition = sqlc.narg('condition'))
-  AND (sqlc.narg('q')::text IS NULL OR dv.hostname ILIKE '%' || sqlc.narg('q') || '%');
-
--- name: ListDevices :many
-SELECT dv.id, dv.hostname, dv.os, dv.os_version, dv.agent_version, dv.condition, dv.status,
-       dv.last_seen_at, s.name AS school_name
-FROM devices dv
-JOIN schools s ON s.id = dv.school_id
-WHERE dv.uninstalled_at IS NULL
-  AND (sqlc.narg('region_id')::smallint IS NULL OR dv.region_id = sqlc.narg('region_id'))
-  AND (sqlc.narg('district_id')::int IS NULL OR dv.district_id = sqlc.narg('district_id'))
-  AND (sqlc.narg('school_id')::int IS NULL OR dv.school_id = sqlc.narg('school_id'))
-  AND (sqlc.narg('status')::device_status IS NULL OR dv.status = sqlc.narg('status'))
-  AND (sqlc.narg('condition')::device_condition IS NULL OR dv.condition = sqlc.narg('condition'))
-  AND (sqlc.narg('q')::text IS NULL OR dv.hostname ILIKE '%' || sqlc.narg('q') || '%')
-ORDER BY s.name, dv.hostname
-LIMIT @page_limit OFFSET @page_offset;
+-- Admin panel: bitta kompyuter bo'yicha ma'lumotlar.
+-- Kompyuterlar ro'yxati (ko'p qiymatli filtrlar bilan) — internal/server/api/devices_list.go
+-- (dinamik, lekin parametrlangan SQL: analytics.DeviceFilter).
 
 -- name: GetDevice :one
 SELECT dv.id, dv.school_id, dv.district_id, dv.region_id, dv.hostname, dv.os, dv.os_version,

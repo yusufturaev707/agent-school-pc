@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -98,10 +99,27 @@ const (
 	HWDisk        = "disk"
 	HWGPU         = "gpu"
 	HWNIC         = "nic"
+	// HWCamera — veb-kamera. Faqat ma'lumot uchun (kamera bor/yo'q filtri): USB kamera tez-tez
+	// ulanib-uziladi, shuning uchun "almashtirildi/olib qo'yildi" ogohlantirishi bermaydi (HWKinds'da yo'q).
+	HWCamera = "camera"
 )
 
-// HWKinds — tekshirish tartibi (muhimroqlari oldin).
+// HWKinds — o'zgarishi ogohlantirish beradigan turlar, tekshirish tartibi (muhimroqlari oldin).
 var HWKinds = []string{HWMotherboard, HWCPU, HWRAM, HWDisk, HWGPU, HWNIC}
+
+// Komponent turi (HardwareComponent.Type) qiymatlari.
+const (
+	DiskNVMe = "NVMe" // NVMe SSD
+	DiskSSD  = "SSD"  // SATA SSD
+	DiskHDD  = "HDD"
+	// RAM: "DDR3", "DDR4", "DDR5", "LPDDR4" ... — standart nomi.
+)
+
+// Caps qiymatlari (Inventory.Caps, enrollment `hardware_caps`).
+const CapCamera = "camera"
+
+// HardwareCaps — shu versiyadagi agent hardware ro'yxatida nimalarni tekshiradi.
+var HardwareCaps = []string{CapCamera}
 
 // HWAlert.Change qiymatlari.
 const (
@@ -118,6 +136,9 @@ type HardwareComponent struct {
 	Vendor        string `json:"vendor"`
 	Slot          string `json:"slot"`
 	CapacityBytes uint64 `json:"capacity_bytes,omitempty"`
+	// Type — RAM: "DDR4", disk: "NVMe" | "SSD" | "HDD"; noma'lum yoki boshqa turlar uchun bo'sh.
+	// Kalitga (Key) kirmaydi: agent yangilanib turini ham yubora boshlaganda komponent "yangi" bo'lib qolmasin.
+	Type string `json:"type,omitempty"`
 }
 
 // Key — komponentni tanish kaliti. Serial bo'lmasa (ba'zi GPU/CPU) — model + slot.
@@ -130,14 +151,11 @@ func (c HardwareComponent) Key() string {
 	return c.Kind + ":" + c.Model + "|" + c.Slot
 }
 
-// ValidHWKind — ruxsat etilgan komponent turimi.
+// ValidHWKind — ruxsat etilgan komponent turimi (ogohlantirish beradiganlar va faqat ma'lumot uchun kamera).
+// DIQQAT: yangi tur qo'shilsa, avval server yangilanadi, keyin agentlar — eski server noma'lum
+// turli inventarni butunlay rad etadi.
 func ValidHWKind(kind string) bool {
-	for _, k := range HWKinds {
-		if k == kind {
-			return true
-		}
-	}
-	return false
+	return kind == HWCamera || slices.Contains(HWKinds, kind)
 }
 
 // SoftwareItem — o'rnatilgan bitta dastur.
