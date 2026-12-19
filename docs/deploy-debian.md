@@ -248,7 +248,8 @@ Tekshirish: tashqariga faqat 22, 80, 443 va 8883 ochiq bo'lishi kerak.
 sudo ss -tlnp | grep -v '127.0.0.1\|\[::1\]'
 ```
 
-Ro'yxatda 8083 yoki 8084 (EMQX WebSocket) chiqsa, `/etc/emqx/emqx.conf` eskirgan: uni
+4370 va 5370 ham chiqishi mumkin: bular EMQX'ning ichki klaster portlari, ufw ularni tashqaridan
+yopib turadi. Ro'yxatda 8083 yoki 8084 (EMQX WebSocket) chiqsa, `/etc/emqx/emqx.conf` eskirgan: uni
 `/opt/school-backend/emqx/emqx.conf` dan qayta nusxalab, `sudo systemctl restart emqx` qiling.
 
 ---
