@@ -34,7 +34,8 @@ const LOCATIONS = [
 const share = (s: GeoSchool) => (s.devices ? Math.round((s.online / s.devices) * 1000) / 10 : null);
 const splitParts = (s: GeoSchool) =>
   (["online", "no_connection", "offline"] as const).map((k) => ({ key: k, label: STATUS_META[k].label, value: s[k], color: STATUS_META[k].color }));
-const coord = (s: GeoSchool) => (s.latitude !== null && s.longitude !== null ? `${s.latitude.toFixed(5)}, ${s.longitude.toFixed(5)}` : null);
+/** Koordinata matni: kartada 5 xona (~1 m), jadvalda 4 xona (~10 m) — joy tejash uchun */
+const coord = (s: GeoSchool, digits = 5) => (s.latitude !== null && s.longitude !== null ? `${s.latitude.toFixed(digits)}, ${s.longitude.toFixed(digits)}` : null);
 
 function baseFocus(u: ReturnType<typeof useUser>): MapFocus {
   if (u.role === "region") return { level: "region", id: u.region_id };
@@ -114,7 +115,9 @@ export function SchoolsPage() {
       name: (s) => s.name,
       district: (s) => districtById.get(s.district_id)?.name ?? "",
       devices: (s) => s.devices,
-      online: (s) => share(s),
+      online: (s) => s.online,
+      no_connection: (s) => s.no_connection,
+      offline: (s) => s.offline,
       // holat, uning ichida — onlayn ulushi pastroq birinchi
       state: (s) => SCHOOL_STATE_ORDER.indexOf(schoolState(s)) * 1000 + (share(s) ?? 0),
       alerts: (s) => s.open_alerts,
@@ -311,7 +314,7 @@ export function SchoolsPage() {
       >
         {schools.data?.truncated && <p className="muted small">Maktablar juda ko'p — birinchi qismi ko'rsatilgan. Viloyat yoki tumanni tanlang.</p>}
         <div className="table-wrap tall">
-          <table className="table table--dense">
+          <table className="table table--dense table--compact">
             <thead>
               <tr>
                 <SortTh k="name" sort={sort} onSort={toggle}>
@@ -320,8 +323,17 @@ export function SchoolsPage() {
                 <SortTh k="district" sort={sort} onSort={toggle}>
                   Tuman · viloyat
                 </SortTh>
-                <SortTh k="online" sort={sort} onSort={toggle} numeric>
+                <SortTh k="devices" sort={sort} onSort={toggle} numeric>
                   Kompyuterlar
+                </SortTh>
+                <SortTh k="online" sort={sort} onSort={toggle} numeric>
+                  Onlayn
+                </SortTh>
+                <SortTh k="no_connection" sort={sort} onSort={toggle} numeric>
+                  Aloqa yo'q
+                </SortTh>
+                <SortTh k="offline" sort={sort} onSort={toggle} numeric>
+                  O'chiq
                 </SortTh>
                 <SortTh k="state" sort={sort} onSort={toggle}>
                   Holat
@@ -337,7 +349,7 @@ export function SchoolsPage() {
               {sorted.slice(0, limit).map((s) => {
                 const d = districtById.get(s.district_id);
                 const st = SCHOOL_STATE[schoolState(s)];
-                const c = coord(s);
+                const c = coord(s, 4);
                 return (
                   <tr
                     key={s.id}
@@ -359,12 +371,16 @@ export function SchoolsPage() {
                     </td>
                     <td className="num">
                       <div className="cell-split">
-                        <span>
-                          <b>{fmtNumber(s.online)}</b> / {fmtNumber(s.devices)} onlayn
-                        </span>
+                        <b>{fmtNumber(s.devices)}</b>
                         <SplitBar parts={splitParts(s)} />
                       </div>
                     </td>
+                    <td className="num">
+                      {fmtNumber(s.online)}
+                      {s.devices > 0 && <div className="sub">{fmtPercent(share(s)!)}</div>}
+                    </td>
+                    <td className="num">{fmtNumber(s.no_connection)}</td>
+                    <td className="num">{fmtNumber(s.offline)}</td>
                     <td>
                       <span className={`chip ${st.chip}`}>
                         <i className="sw sw--round" style={{ background: st.color }} />

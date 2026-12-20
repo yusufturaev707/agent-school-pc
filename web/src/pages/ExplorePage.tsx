@@ -135,7 +135,7 @@ export function ExplorePage() {
   );
 }
 
-type SortKey = "name" | "total" | "online" | "active" | "uptime" | "alerts" | "broken";
+type SortKey = "name" | "total" | "n_online" | "n_no_connection" | "n_offline" | "online" | "active" | "uptime" | "alerts" | "broken";
 
 /** Bola tugunlar jadvali: har qatorda holat taqsimoti. Qator bosilsa — bir pog'ona pastga. */
 function ChildrenTable({ summary, loading, onOpen, title }: { summary: Summary; loading: boolean; onOpen: (id: number) => void; title: string }) {
@@ -143,7 +143,18 @@ function ChildrenTable({ summary, loading, onOpen, title }: { summary: Summary; 
   const [filter, setFilter] = useState("");
   const rows = useMemo(() => {
     const value = (c: Summary["children"][number]): number | string =>
-      ({ name: c.name, total: c.total, online: c.percent.online, active: c.percent.active, uptime: c.avg_uptime_seconds_per_day, alerts: c.alerts, broken: c.broken })[sort.key];
+      ({
+        name: c.name,
+        total: c.total,
+        n_online: c.online,
+        n_no_connection: c.no_connection,
+        n_offline: c.offline,
+        online: c.percent.online,
+        active: c.percent.active,
+        uptime: c.avg_uptime_seconds_per_day,
+        alerts: c.alerts,
+        broken: c.broken,
+      })[sort.key];
     const term = filter.trim().toLowerCase();
     return summary.children
       .filter((c) => !term || c.name.toLowerCase().includes(term))
@@ -187,13 +198,16 @@ function ChildrenTable({ summary, loading, onOpen, title }: { summary: Summary; 
     >
       <Legend items={[STATUS_META.online, STATUS_META.no_connection, STATUS_META.offline]} />
       <div className="table-wrap tall">
-        <table className="table">
+        <table className="table table--compact">
           <thead>
             <tr>
               {th("name", "Nomi", false)}
               {th("total", "Kompyuterlar")}
               <th className="split-col">Hozirgi holat</th>
-              {th("online", "Onlayn")}
+              {th("n_online", "Onlayn")}
+              {th("n_no_connection", "Aloqa yo'q")}
+              {th("n_offline", "O'chiq")}
+              {th("online", "Onlayn %")}
               {th("active", "Davrda yoqilgan")}
               {th("uptime", "O'rtacha ish vaqti")}
               {th("alerts", "Ogohl.")}
@@ -212,6 +226,9 @@ function ChildrenTable({ summary, loading, onOpen, title }: { summary: Summary; 
                     parts={(["online", "no_connection", "offline"] as const).map((s) => ({ key: s, label: STATUS_META[s].label, value: c[s], color: STATUS_META[s].color }))}
                   />
                 </td>
+                <td className="num">{fmtNumber(c.online)}</td>
+                <td className="num">{fmtNumber(c.no_connection)}</td>
+                <td className="num">{fmtNumber(c.offline)}</td>
                 <td className="num">{fmtPercent(c.percent.online)}</td>
                 <td className="num">{fmtPercent(c.percent.active)}</td>
                 <td className="num">{fmtDuration(c.avg_uptime_seconds_per_day)}</td>
@@ -221,7 +238,7 @@ function ChildrenTable({ summary, loading, onOpen, title }: { summary: Summary; 
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="empty">
+                <td colSpan={11} className="empty">
                   Hech narsa topilmadi
                 </td>
               </tr>

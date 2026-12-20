@@ -501,7 +501,7 @@ select:focus, input:focus, textarea:focus { outline: 2px solid var(--primary); o
 .sort { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-transform: inherit; letter-spacing: inherit; display: inline-flex; align-items: center; gap: 0.25rem; }
 .sort:hover { color: var(--on-surface); }
 .sort.active { color: var(--primary); }
-.split-col { width: 13.75rem; min-width: 10rem; }
+.split-col { width: 9rem; min-width: 7rem; }
 .pager { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.75rem 0.25rem 0; font-size: 0.8125rem; color: var(--on-surface-variant); }
 .card--flush .pager { padding: 0.75rem 1.25rem; }
 .pager__btns { display: flex; align-items: center; gap: 0.25rem; }
@@ -990,5 +990,7 @@ a.insight:hover { filter: brightness(0.97); text-decoration: none; }
 .mini-bars__name, .mini-bars__name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-bars__name small { font-weight: 400; font-size: 0.75rem; color: var(--on-surface-variant); }
 /* Tor ekranda filtrdagi segmentli tanlov sig'masa — gorizontal aylantiriladi (kesilib qolmaydi) */
-.filterbar .segmented { overflow-x: auto; scrollbar-width: none; flex: none; }
-.filterbar .segmented button { flex: none; }
+.filterbar .segmented, .card-actions .segmented { overflow-x: auto; scrollbar-width: none; flex: none; }
+.filterbar .segmented button, .card-actions .segmented button { flex: none; }
+/* Ustuni ko'p jadval (Hududlar): ustunlar orasidagi bo'shliq kichikroq — 1440px'da hammasi sig'adi */
+.table--compact th, .table--compact td { padding-left: 0.625rem; padding-right: 0.625rem; }
