@@ -20,4 +20,9 @@ export const CATEGORY_LABEL: Record<string, string> = {
   update: "Yangilanish",
 };
 
+/** Hardware komponent turlari (hardware_components.kind) */
+export const COMPONENT_LABEL: Record<string, string> = {
+  cpu: "Protsessor", motherboard: "Ona plata", ram: "Operativ xotira", disk: "Disk", gpu: "Videokarta", nic: "Tarmoq kartasi",
+};
+
 export const OS_LABEL: Record<string, string> = { windows: "Windows", linux: "Linux", macos: "macOS" };

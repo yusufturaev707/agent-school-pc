@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -1291,5 +1292,189 @@ func TestCommandCenter(t *testing.T) {
 	e.call("GET", fmt.Sprintf("/api/stats/command?level=school&id=%d", s1), "", nil, 200, &res)
 	if res.ChildLevel != "" || len(res.Children) != 0 || res.Totals.Total != 3 || res.Totals.Schools != 1 {
 		t.Errorf("maktab darajasi: %+v", res)
+	}
+}
+
+// TestLogsAndAlerts — Loglar (bitta manbali so'rov, qidiruv, statistika) va Xavflar (daraja, filtrlar,
+// kursor bilan sahifalash, hal qilish, xulosa).
+func TestLogsAndAlerts(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var regionID int
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM regions WHERE code = $1`, "r"+e.suffix).Scan(&regionID)
+	scope := fmt.Sprintf("level=region&id=%d", regionID)
+	s1 := e.schoolID()
+	newDevice := func(host string) string {
+		var id string
+		err := e.pool.QueryRow(ctx, `INSERT INTO devices (school_id, district_id, region_id, hostname, os, status, token_hash, last_seen_at)
+			SELECT s.id, s.district_id, d.region_id, $2, 'windows', 'online', $3, now() FROM schools s JOIN districts d ON d.id = s.district_id WHERE s.id = $1
+			RETURNING id`, s1, host, host+e.suffix).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	d1, d2 := newDevice("LG-1"), newDevice("LG-2")
+	now := time.Now()
+	e.exec(`INSERT INTO status_events (time, device_id, status, reason) VALUES ($1, $2, 'online', 'connect'), ($3, $2, 'no_connection', 'timeout')`,
+		now.Add(-50*time.Minute), d1, now.Add(-20*time.Second))
+	e.exec(`INSERT INTO agent_logs (time, device_id, level, message, event_id) VALUES ($1, $2, 'ERROR', 'disk to''ldi', gen_random_uuid())`, now.Add(-10*time.Minute), d2)
+	addAlert := func(dev, category, kind string, ago time.Duration, details string) {
+		e.exec(`INSERT INTO device_alerts (device_id, region_id, district_id, school_id, category, kind, details, occurred_at)
+			SELECT id, region_id, district_id, school_id, $2, $3, $4::jsonb, $5 FROM devices WHERE id = $1`, dev, category, kind, details, now.Add(-ago))
+	}
+	addAlert(d1, "tamper", "binary_missing", 5*time.Minute, `{"what":"binary_missing"}`)                       // critical
+	addAlert(d1, "hardware", "removed", 4*time.Minute, `{"kind":"ram","old":{"model":"X"}}`)                   // high
+	addAlert(d2, "update", "failed", 3*time.Minute, `{"from_version":"1.0.0","to_version":"1.1.0"}`)           // medium
+	addAlert(d2, "hardware", "added", 2*time.Minute, `{"kind":"gpu","new":{"model":"Y"}}`)                     // low
+	addAlert(d2, "tamper", "helper_killed", 30*24*time.Hour, `{}`)                                             // high, eski
+	e.exec(`UPDATE device_alerts SET resolved_at = now() WHERE device_id = $1 AND kind = 'helper_killed'`, d2) // hal qilingan
+
+	// --- Loglar: bitta manba tanlanganda ham ishlaydi (ustun nomlari har manbada bir xil)
+	var ev struct {
+		Items []struct {
+			T, Kind, Hostname string
+			Message           string `json:"message"`
+		} `json:"items"`
+	}
+	e.call("GET", "/api/events?"+scope+"&type=log", "", nil, 200, &ev)
+	if len(ev.Items) != 1 || ev.Items[0].Hostname != "LG-2" || ev.Items[0].Message != "disk to'ldi" {
+		t.Fatalf("faqat loglar: %+v", ev.Items)
+	}
+	e.call("GET", "/api/events?"+scope+"&type=alert", "", nil, 200, &ev)
+	if len(ev.Items) != 4 {
+		t.Fatalf("faqat ogohlantirishlar (24 soatda 4 ta): %d", len(ev.Items))
+	}
+	e.call("GET", "/api/events?"+scope+"&q=test%20MAKTAB&type=status", "", nil, 200, &ev)
+	if len(ev.Items) != 2 {
+		t.Fatalf("maktab nomi bo'yicha qidiruv: %d", len(ev.Items))
+	}
+	e.call("GET", "/api/events?"+scope+"&q=yo%27q-nom", "", nil, 200, &ev)
+	if len(ev.Items) != 0 {
+		t.Fatalf("topilmaydigan qidiruv: %d", len(ev.Items))
+	}
+
+	// --- Loglar statistikasi: oxirgi 1 soat — 5 daqiqalik ustunlar, jami darajalar bo'yicha
+	var st struct {
+		Step       int            `json:"step_seconds"`
+		Totals     map[string]int `json:"totals"`
+		LastMinute int            `json:"last_minute"`
+		Buckets    []struct {
+			Info, Warn, Error int
+		} `json:"buckets"`
+	}
+	since := now.Add(-time.Hour).UTC().Format(time.RFC3339)
+	e.call("GET", "/api/events/stats?"+scope+"&since="+since, "", nil, 200, &st)
+	// 1 soatda: 2 holat (info + warn), 1 log (error), 4 ogohlantirish (tamper binary_missing — error, qolgan 3 tasi — warn)
+	if st.Step != 300 || len(st.Buckets) < 12 || len(st.Buckets) > 13 {
+		t.Fatalf("qadam/ustunlar: %d / %d", st.Step, len(st.Buckets))
+	}
+	if st.Totals["info"] != 1 || st.Totals["warn"] != 4 || st.Totals["error"] != 2 || st.Totals["total"] != 7 || st.LastMinute != 1 {
+		t.Fatalf("jami: %+v, oxirgi daqiqa %d", st.Totals, st.LastMinute)
+	}
+	sum := 0
+	for _, b := range st.Buckets {
+		sum += b.Info + b.Warn + b.Error
+	}
+	if sum != 7 {
+		t.Fatalf("ustunlar yig'indisi %d, kutilgan 7", sum)
+	}
+	e.call("GET", "/api/events/stats?since=2020-01-01", "", nil, 422, nil) // 31 kundan uzun
+
+	// --- Xavflar ro'yxati: standart — hal qilinmaganlar, yangisidan; daraja turdan
+	type alertRow struct {
+		ID         int64
+		Kind       string
+		Severity   string
+		ResolvedAt *string `json:"resolved_at"`
+		Hostname   string
+	}
+	var list struct {
+		Items      []alertRow `json:"items"`
+		NextCursor *string    `json:"next_cursor"`
+	}
+	e.call("GET", "/api/alerts?"+scope, "", nil, 200, &list)
+	got := []string{}
+	for _, a := range list.Items {
+		got = append(got, a.Kind+":"+a.Severity)
+	}
+	want := "added:low,failed:medium,removed:high,binary_missing:critical"
+	if strings.Join(got, ",") != want || list.NextCursor != nil {
+		t.Fatalf("ochiq xavflar:\n got %v\nwant %s", got, want)
+	}
+	// Kursor bilan sahifalash: 2 tadan — hammasi takrorsiz keladi
+	seen := map[int64]bool{}
+	cursor := ""
+	for page := 0; page < 5; page++ {
+		path := "/api/alerts?" + scope + "&status=all&limit=2"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		e.call("GET", path, "", nil, 200, &list)
+		for _, a := range list.Items {
+			if seen[a.ID] {
+				t.Fatalf("takrorlangan: %d", a.ID)
+			}
+			seen[a.ID] = true
+		}
+		if list.NextCursor == nil {
+			break
+		}
+		cursor = *list.NextCursor
+	}
+	if len(seen) != 5 {
+		t.Fatalf("sahifalab jami %d ta, kutilgan 5", len(seen))
+	}
+	e.call("GET", "/api/alerts?"+scope+"&status=resolved", "", nil, 200, &list)
+	if len(list.Items) != 1 || list.Items[0].Kind != "helper_killed" || list.Items[0].ResolvedAt == nil {
+		t.Fatalf("hal qilinganlar: %+v", list.Items)
+	}
+	e.call("GET", "/api/alerts?"+scope+"&severity=critical&severity=high", "", nil, 200, &list)
+	if len(list.Items) != 2 {
+		t.Fatalf("daraja filtri: %+v", list.Items)
+	}
+	e.call("GET", "/api/alerts?"+scope+"&category=update&q=lg-2", "", nil, 200, &list)
+	if len(list.Items) != 1 || list.Items[0].Kind != "failed" {
+		t.Fatalf("toifa + qidiruv: %+v", list.Items)
+	}
+	e.call("GET", "/api/alerts?status=nope", "", nil, 422, nil)
+	e.call("GET", "/api/alerts?cursor=yomon", "", nil, 422, nil)
+
+	// --- Xulosa: strip filtrsiz, chiplar darajadan boshqa filtrlar bilan
+	var sum2 struct {
+		Strip struct {
+			Open        map[string]int `json:"open"`
+			OpenDevices int            `json:"open_devices"`
+			New24h      int            `json:"new_24h"`
+			Resolved7d  int            `json:"resolved_7d"`
+		} `json:"strip"`
+		SeverityCounts map[string]int `json:"severity_counts"`
+		ByKind         []struct {
+			Kind, Severity  string
+			Alerts, Devices int
+		} `json:"by_kind"`
+		TopSchools []struct {
+			Name   string
+			Alerts int
+		} `json:"top_schools"`
+		ChildLevel string `json:"child_level"`
+		ByChild    []struct {
+			Name   string
+			Alerts int
+		} `json:"by_child"`
+	}
+	e.call("GET", "/api/alerts/summary?"+scope+"&severity=critical", "", nil, 200, &sum2)
+	so := sum2.Strip
+	if so.Open["critical"] != 1 || so.Open["high"] != 1 || so.Open["medium"] != 1 || so.Open["low"] != 1 || so.OpenDevices != 2 || so.New24h != 4 || so.Resolved7d != 1 {
+		t.Fatalf("strip: %+v", so)
+	}
+	if sum2.SeverityCounts["critical"] != 1 || sum2.SeverityCounts["low"] != 1 {
+		t.Fatalf("daraja chiplari (daraja filtri hisobga olinmaydi): %+v", sum2.SeverityCounts)
+	}
+	if len(sum2.ByKind) != 1 || sum2.ByKind[0].Kind != "binary_missing" || len(sum2.TopSchools) != 1 || sum2.TopSchools[0].Alerts != 1 {
+		t.Fatalf("turlar / maktablar (daraja filtri bilan): %+v %+v", sum2.ByKind, sum2.TopSchools)
+	}
+	if sum2.ChildLevel != "district" || len(sum2.ByChild) != 1 || sum2.ByChild[0].Alerts != 1 {
+		t.Fatalf("bola tugunlar: %s %+v", sum2.ChildLevel, sum2.ByChild)
 	}
 }

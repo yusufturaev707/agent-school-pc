@@ -315,6 +315,59 @@ export interface CommandCenter {
   children: CommandNode[];
   insights: { tone: "success" | "warning" | "error"; icon: string; title: string; text: string; link?: string }[];
   security: { score: number | null; checks: { key: string; label: string; hint: string; ok: number; total: number }[] };
-  open_alerts: { category: string; kind: string; alerts: number; devices: number }[];
+  open_alerts: { category: string; kind: string; severity: AlertSeverity; alerts: number; devices: number }[];
   agent_latest: string;
+}
+
+/** GET /api/events/stats — Loglar: darajalar jami va vaqt gistogrammasi */
+export interface EventBucket {
+  time: string;
+  info: number;
+  warn: number;
+  error: number;
+}
+export interface EventStats {
+  since: string;
+  until: string;
+  step_seconds: number;
+  totals: { info: number; warn: number; error: number; total: number };
+  last_minute: number;
+  buckets: EventBucket[];
+}
+
+/** Xavf darajasi (server ogohlantirish turidan aniqlaydi) */
+export type AlertSeverity = "critical" | "high" | "medium" | "low";
+
+/** GET /api/alerts — Xavflar ro'yxati */
+export interface AlertItem {
+  id: number;
+  category: string;
+  kind: string;
+  severity: AlertSeverity;
+  details: Record<string, unknown>;
+  occurred_at: string;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  device_id: string;
+  hostname: string;
+  device_status: DeviceStatus;
+  last_seen_at: string | null;
+  school_id: number;
+  school_name: string;
+  district_name: string;
+  region_name: string;
+}
+export interface AlertList {
+  items: AlertItem[];
+  next_cursor: string | null;
+}
+
+/** GET /api/alerts/summary — Xavflar xulosasi */
+export interface AlertSummary {
+  strip: { open: Record<AlertSeverity, number>; open_devices: number; new_24h: number; resolved_7d: number };
+  severity_counts: Record<AlertSeverity, number>;
+  by_kind: { category: string; kind: string; severity: AlertSeverity; alerts: number; devices: number }[];
+  top_schools: { id: number; name: string; district: string; alerts: number; devices: number }[];
+  child_level: "region" | "district" | "school" | null;
+  by_child: { id: number; name: string; code?: string; alerts: number }[];
 }

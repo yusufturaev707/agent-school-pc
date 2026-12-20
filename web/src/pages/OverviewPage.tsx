@@ -367,7 +367,7 @@ export function OverviewPage() {
           error={hwChanges.error}
           empty={!hwChanges.data?.rows.length}
           actions={
-            <Link className="text-btn" to="/alerts">
+            <Link className="text-btn" to="/alerts?category=hardware&status=all">
               Batafsil
             </Link>
           }
@@ -457,7 +457,18 @@ export function OverviewPage() {
           </Card>
         </div>
         <div className="grow-1">
-          <Card title="Jonli hodisalar" subtitle="Holat o'zgarishlari, ogohlantirishlar va agent xatolari" loading={events.loading && !events.data} error={events.error} empty={events.data?.items.length === 0}>
+          <Card
+            title="Jonli hodisalar"
+            subtitle="Holat o'zgarishlari, ogohlantirishlar va agent xatolari"
+            loading={events.loading && !events.data}
+            error={events.error}
+            empty={events.data?.items.length === 0}
+            actions={
+              <Link className="text-btn" to="/logs">
+                Loglar
+              </Link>
+            }
+          >
             <ul className="evfeed">
               {events.data?.items.map((e, i) => {
                 const d = describeEvent(e);

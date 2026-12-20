@@ -3,13 +3,11 @@ package api
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/yusufturaev707/agent-school-pc/internal/server/auth"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/rollout"
@@ -229,143 +227,4 @@ func (s *Server) statsSchools(w http.ResponseWriter, r *http.Request, u auth.Use
 		"items":  items,
 		"counts": map[string]int64{"all": nAll, "problem": nProblem, "offline": nOffline},
 	})
-}
-
-// ---------------------------------------------------------------- GET /api/events
-
-type eventRow struct {
-	Time         time.Time   `json:"time"`
-	Type         string      `json:"type"`  // status | alert | log
-	Level        string      `json:"level"` // info | warn | error
-	Kind         string      `json:"kind"`  // status: online/offline/no_connection; alert: kind; log: daraja
-	Category     string      `json:"category,omitempty"`
-	Message      string      `json:"message,omitempty"` // status: sabab (reason); log: xabar matni
-	AlertID      *int64      `json:"alert_id,omitempty"`
-	DeviceID     pgtype.UUID `json:"device_id"`
-	Hostname     string      `json:"hostname"`
-	SchoolID     int32       `json:"school_id"`
-	SchoolName   string      `json:"school_name"`
-	DistrictName string      `json:"district_name"`
-	RegionName   string      `json:"region_name"`
-}
-
-// Daraja qoidasi (hamma joyda bir xil): aloqa uzilishi va hardware/update ogohlantirishi — warn,
-// himoya buzilishi va agent ERROR logi — error, qolgani — info.
-const (
-	statusLevel = `CASE e.status WHEN 'no_connection' THEN 'warn' ELSE 'info' END`
-	alertLevel  = `CASE a.category WHEN 'tamper' THEN 'error' ELSE 'warn' END`
-	logLevel    = `CASE WHEN upper(l.level) LIKE 'ERR%' THEN 'error' WHEN upper(l.level) LIKE 'WARN%' THEN 'warn' ELSE 'info' END`
-)
-
-var eventTypes = []string{"status", "alert", "log"}
-
-// events — holat o'zgarishlari, ogohlantirishlar va agent xatolari bitta lentada (yangisidan).
-//
-//	?type=status&type=alert  ?severity=warn&severity=error (level/id — doira)  ?since=…&until=… (ISO 8601; standart — oxirgi 24 soat)
-//	?q=hostname  ?limit=50 (≤ 500)
-func (s *Server) events(w http.ResponseWriter, r *http.Request, u auth.User) error {
-	sc, err := s.scope(r, u)
-	if err != nil {
-		return err
-	}
-	q := r.URL.Query()
-	limit, err := intParam(r, "limit", 50, 1, 500)
-	if err != nil {
-		return err
-	}
-	until := time.Now()
-	if v := q.Get("until"); v != "" {
-		t, ok := parseTime(v)
-		if !ok {
-			return errInvalid("until: ISO 8601")
-		}
-		until = t
-	}
-	since := until.Add(-24 * time.Hour)
-	if v := q.Get("since"); v != "" {
-		t, ok := parseTime(v)
-		if !ok {
-			return errInvalid("since: ISO 8601")
-		}
-		since = t
-	}
-	if !since.Before(until) || until.Sub(since) > 31*24*time.Hour {
-		return errInvalid("since..until oralig'i 0 dan katta va ko'pi bilan 31 kun bo'lishi kerak")
-	}
-	types := q["type"]
-	if len(types) == 0 {
-		types = eventTypes
-	}
-	for _, t := range types {
-		if !slices.Contains(eventTypes, t) {
-			return errInvalid("type: status | alert | log")
-		}
-	}
-	levels := q["severity"]
-	for _, l := range levels {
-		if l != "info" && l != "warn" && l != "error" {
-			return errInvalid("severity: info | warn | error")
-		}
-	}
-	search := strings.TrimSpace(q.Get("q"))
-
-	var a args
-	pSince, pUntil := a.add(since), a.add(until)
-	common := scopeSQL(&a, sc, "d")
-	if search != "" {
-		common += " AND d.hostname ILIKE '%' || " + a.add(strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(search)) + " || '%'"
-	}
-	levelCond := func(expr string) string {
-		if len(levels) == 0 {
-			return ""
-		}
-		return " AND (" + expr + ") = ANY(" + a.add(levels) + "::text[])"
-	}
-	lim := strconv.Itoa(limit)
-
-	var parts []string
-	if slices.Contains(types, "status") {
-		parts = append(parts, `(SELECT e.time, 'status' AS type, `+statusLevel+` AS level, e.status::text AS kind, '' AS category,
-			e.reason AS message, NULL::bigint AS alert_id, e.device_id
-			FROM status_events e JOIN devices d ON d.id = e.device_id
-			WHERE e.time >= `+pSince+` AND e.time < `+pUntil+` AND `+common+levelCond(statusLevel)+`
-			ORDER BY e.time DESC LIMIT `+lim+`)`)
-	}
-	if slices.Contains(types, "alert") {
-		parts = append(parts, `(SELECT a.occurred_at, 'alert', `+alertLevel+`, a.kind, a.category, '', a.id, a.device_id
-			FROM device_alerts a JOIN devices d ON d.id = a.device_id
-			WHERE a.occurred_at >= `+pSince+` AND a.occurred_at < `+pUntil+` AND `+common+levelCond(alertLevel)+`
-			ORDER BY a.occurred_at DESC LIMIT `+lim+`)`)
-	}
-	if slices.Contains(types, "log") {
-		parts = append(parts, `(SELECT l.time, 'log', `+logLevel+`, l.level, '', left(l.message, 500), NULL::bigint, l.device_id
-			FROM agent_logs l JOIN devices d ON d.id = l.device_id
-			WHERE l.time >= `+pSince+` AND l.time < `+pUntil+` AND `+common+levelCond(logLevel)+`
-			ORDER BY l.time DESC LIMIT `+lim+`)`)
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	rows, err := s.Pool.Query(ctx, `SELECT u.time, u.type, u.level, u.kind, u.category, u.message, u.alert_id, u.device_id,
-			d.hostname, s.id, s.name, ds.name, r.name
-		FROM (`+strings.Join(parts, "\nUNION ALL\n")+`) u
-		JOIN devices d ON d.id = u.device_id
-		JOIN schools s ON s.id = d.school_id
-		JOIN districts ds ON ds.id = s.district_id
-		JOIN regions r ON r.id = ds.region_id
-		ORDER BY u.time DESC
-		LIMIT `+lim, a...)
-	if err != nil {
-		return err
-	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (eventRow, error) {
-		var e eventRow
-		err := row.Scan(&e.Time, &e.Type, &e.Level, &e.Kind, &e.Category, &e.Message, &e.AlertID, &e.DeviceID,
-			&e.Hostname, &e.SchoolID, &e.SchoolName, &e.DistrictName, &e.RegionName)
-		return e, err
-	})
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, map[string]any{"items": items, "since": since.UTC(), "until": until.UTC()})
 }

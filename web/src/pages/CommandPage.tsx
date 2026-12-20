@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { qs } from "../api/client";
 import type { CommandCenter, CommandNode, EventItem, Level } from "../api/types";
+import { AlertKinds } from "../components/AlertKinds";
 import { Card } from "../components/Card";
 import { Ic, type IconName } from "../components/Icon";
 import { usePageMeta } from "../components/PageMeta";
@@ -9,7 +10,7 @@ import { Segmented } from "../components/ui";
 import { useApi } from "../hooks/useApi";
 import { useReloadOnLive } from "../hooks/LiveStatus";
 import { fmtDateTime, fmtNumber, fmtPercent, fmtTime } from "../lib/format";
-import { ALERT_LABEL, CATEGORY_LABEL } from "../lib/labels";
+import { ALERT_LABEL } from "../lib/labels";
 import { REASON_LABEL } from "../lib/events";
 
 // Bola daraja nomlari: respublika ichida — hududlar, viloyat ichida — tumanlar, tuman ichida — maktablar
@@ -72,7 +73,10 @@ export function CommandPage() {
             {child ? CHILD[child].many : "Tuzilma"}
           </Link>
           <Link className="pill" to="/alerts">
-            Ogohlantirishlar
+            Xavflar
+          </Link>
+          <Link className="pill" to="/logs">
+            Loglar
           </Link>
           <Link className="pill" to="/devices">
             Kompyuterlar
@@ -161,30 +165,7 @@ export function CommandPage() {
               <p className="big-count">
                 <b>{fmtNumber(data.totals.open_alerts)}</b> ta ochiq
               </p>
-              <ul className="alert-kinds">
-                {data.open_alerts.map((a) => {
-                  const max = data.open_alerts[0].alerts || 1;
-                  return (
-                    <li key={a.category + a.kind}>
-                      <span className={`alert-kinds__ic cat-${a.category}`}>
-                        <Ic name={a.category === "hardware" ? "cpu" : a.category === "update" ? "upload" : "shield"} size="xs" />
-                      </span>
-                      <span className="alert-kinds__body">
-                        <span className="row row--between">
-                          <span className="alert-kinds__name" title={CATEGORY_LABEL[a.category] ?? a.category}>
-                            {ALERT_LABEL[a.kind] ?? a.kind}
-                          </span>
-                          <b className="num">{fmtNumber(a.alerts)}</b>
-                        </span>
-                        <span className="meter">
-                          <span style={{ width: `${(a.alerts / max) * 100}%`, background: "var(--status-critical)" }} />
-                        </span>
-                        <small className="muted">{fmtNumber(a.devices)} ta kompyuterda</small>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
+              <AlertKinds items={data.open_alerts} />
             </>
           )}
         </Card>

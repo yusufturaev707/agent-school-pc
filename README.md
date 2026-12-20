@@ -75,7 +75,8 @@ internet bo'lmasa xarita fonsiz ishlaydi, qolgan hamma narsa ichki tarmoqda to'l
 | Hududlar | respublika → viloyat → tuman → maktab → kompyuterlar; xarita, saralanadigan jadval, CSV |
 | Tuzilmani boshqarish | viloyat, tuman, maktab qo'shish / tahrirlash / ko'chirish / o'chirish (pastda) |
 | Kompyuterlar | uskuna va holat bo'yicha faset filtrlar (pastda), xarita, jadval, CSV, tezkor ko'rish, kartochka |
-| Ogohlantirishlar | kunlik dinamika, turlari, hududlar, "hal qilindi" belgilash, CSV |
+| Xavflar | ogohlantirishlar ro'yxati xavf darajasi bilan (kritik / yuqori / o'rta / past — turidan qat'iy qoida bo'yicha), filtrlar (daraja, holat, toifa, hudud, qidiruv — URL'da), hududlar xaritasi, turlari, eng ko'p xavfli maktablar, tafsilot oynasi (oldingi / yangi komponent, versiya, sabab) va "hal qilindi", kunlik dinamika, CSV |
+| Loglar | barcha hodisalar (holat o'zgarishi, ogohlantirish, agent logi) bitta jurnalda: darajalar bo'yicha jami, vaqt gistogrammasi, filtrlar (daraja, tur, hudud, vaqt, qidiruv), tafsilot oynasi, "yana yuklash", CSV; jonli rejim — 15 soniyada va jonli xabarda |
 | Yangilanishlar | relizlar va bosqichma-bosqich tarqatish (faqat respublika) |
 
 Global qidiruv: `Ctrl K`. Hamma jadvallarni CSV'ga yuklab olish mumkin (Excel o'zbekcha harflarni to'g'ri ochadi).

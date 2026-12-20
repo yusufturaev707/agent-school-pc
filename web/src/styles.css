@@ -933,7 +933,8 @@ a.insight:hover { filter: brightness(0.97); text-decoration: none; }
 .alert-kinds__ic { flex: none; width: 2rem; height: 2rem; border-radius: 0.625rem; display: grid; place-items: center; background: var(--error-container); color: var(--on-error-container); }
 .alert-kinds__ic.cat-hardware, .alert-kinds__ic.cat-update { background: var(--warning-container); color: var(--on-warning-container); }
 .alert-kinds__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8125rem; }
-.alert-kinds__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alert-kinds__head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; min-width: 0; }
+.alert-kinds__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Terminal — har ikki mavzuda qorong'i (log oynasi kabi) */
 .terminal { background: #14161c; color: #d7d9e0; border-radius: 0.875rem; padding: 0.75rem 0.875rem; font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.75rem; line-height: 1.6; max-height: 22rem; overflow: auto; }
 .terminal__line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -943,3 +944,30 @@ a.insight:hover { filter: brightness(0.97); text-decoration: none; }
 .terminal__tag.t-WARN { color: #ffb951; }
 .terminal__tag.t-ALERT, .terminal__tag.t-ERR { color: #ff8a80; }
 .terminal__tag.t-OFF { color: #9aa0ae; }
+
+/* =====================================================================
+   Loglar va Xavflar: filtr paneli, darajalar, jadval
+   ===================================================================== */
+.filterbar { padding: 1rem 1.25rem; }
+.filterbar .chips { align-self: flex-end; padding-bottom: 0.25rem; }
+.select-field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; font-weight: 600; color: var(--on-surface-variant); min-width: 10rem; }
+.select-field.grow { flex: 1 1 14rem; }
+.chip--plain { background: var(--surface-1); color: var(--on-surface); }
+.ellipsis-cell { max-width: 28rem; }
+.ellipsis-cell > b, .ellipsis-cell > .sub { display: block; overflow: hidden; text-overflow: ellipsis; }
+.load-more { display: flex; justify-content: center; padding-top: 1rem; }
+.pre-wrap { white-space: pre-wrap; }
+.sw--round { border-radius: 50%; }
+.link-btn { border: 0; background: none; padding: 0; font: inherit; font-weight: inherit; color: var(--primary); cursor: pointer; text-align: left; }
+.link-btn:hover { text-decoration: underline; }
+/* toplist — "eng ko'p" ro'yxati (nom + izoh, o'ngda son) */
+.toplist { list-style: none; margin: 0; padding: 0; }
+.toplist li + li { border-top: 1px solid var(--divider); }
+.toplist a { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.625rem 0; color: var(--on-surface); }
+.toplist a:hover { text-decoration: none; background: var(--surface-1); }
+.toplist__name { display: flex; flex-direction: column; min-width: 0; font-weight: 600; font-size: 0.875rem; }
+.toplist__name small { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-field > select, .select-field > input { width: 100%; }
+@media (max-width: 40rem) {
+  .filterbar .select-field { flex: 1 1 100%; }
+}

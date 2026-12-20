@@ -77,13 +77,6 @@ type insight struct {
 	Link  string `json:"link,omitempty"` // admin paneldagi sahifa (masalan, /alerts)
 }
 
-type alertKindCount struct {
-	Category string `json:"category"`
-	Kind     string `json:"kind"`
-	Alerts   int64  `json:"alerts"`
-	Devices  int64  `json:"devices"`
-}
-
 // keyCols — bola daraja bo'yicha guruhlash ustuni: devices / device_alerts jadvali va schools (s) + districts (ds) uchun.
 func keyCols(child auth.Level) (dev, school string) {
 	switch child {
@@ -186,7 +179,7 @@ func (s *Server) statsCommand(w http.ResponseWriter, r *http.Request, u auth.Use
 	}
 
 	var sec struct{ total, osOK, tamperOK, hwOK, seenOK int64 }
-	var kinds []alertKindCount
+	var kinds []alertKindStat
 	var ag agentHealth
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -225,15 +218,15 @@ func (s *Server) statsCommand(w http.ResponseWriter, r *http.Request, u auth.Use
 	g.Go(func() error { // hal qilinmagan ogohlantirishlar turi bo'yicha
 		var a args
 		where := scopeSQL(&a, sc, "a")
-		rows, err := s.Pool.Query(gctx, `SELECT a.category, a.kind, count(*), count(DISTINCT a.device_id)
+		rows, err := s.Pool.Query(gctx, `SELECT a.category, a.kind, `+alertSeverity+`, count(*), count(DISTINCT a.device_id)
 			FROM device_alerts a WHERE a.resolved_at IS NULL AND `+where+`
-			GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT 10`, a...)
+			GROUP BY 1, 2 ORDER BY 4 DESC, 1, 2 LIMIT 10`, a...)
 		if err != nil {
 			return err
 		}
-		kinds, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (alertKindCount, error) {
-			var k alertKindCount
-			return k, row.Scan(&k.Category, &k.Kind, &k.Alerts, &k.Devices)
+		kinds, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (alertKindStat, error) {
+			var k alertKindStat
+			return k, row.Scan(&k.Category, &k.Kind, &k.Severity, &k.Alerts, &k.Devices)
 		})
 		return err
 	})

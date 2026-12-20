@@ -76,6 +76,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/stats/schools", s.user(s.statsSchools))
 	mux.HandleFunc("GET /api/stats/command", s.user(s.statsCommand))
 	mux.HandleFunc("GET /api/events", s.user(s.events))
+	mux.HandleFunc("GET /api/events/stats", s.user(s.eventStats))
+	mux.HandleFunc("GET /api/alerts", s.user(s.listAlerts))
+	mux.HandleFunc("GET /api/alerts/summary", s.user(s.alertSummary))
 
 	// Dinamik statistika (konstruktor)
 	mux.HandleFunc("GET /api/analytics/catalog", s.user(s.analyticsCatalog))

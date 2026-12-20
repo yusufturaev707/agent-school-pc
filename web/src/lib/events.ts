@@ -18,13 +18,13 @@ export const REASON_LABEL: Record<string, string> = {
 };
 
 export const LEVEL_LABEL: Record<EventItem["level"], string> = { info: "Ma'lumot", warn: "Ogohlantirish", error: "Xato" };
-export const TYPE_LABEL: Record<EventItem["type"], string> = { status: "Holat", alert: "Ogohlantirish", log: "Agent xatosi" };
+export const TYPE_LABEL: Record<EventItem["type"], string> = { status: "Holat", alert: "Ogohlantirish", log: "Agent logi" };
 
 export function describeEvent(e: EventItem): { title: string; detail: string; icon: IconName } {
   if (e.type === "alert") {
     return { title: ALERT_LABEL[e.kind] ?? e.kind, detail: CATEGORY_LABEL[e.category ?? ""] ?? e.category ?? "", icon: "alert" };
   }
-  if (e.type === "log") return { title: e.message || "Agent xatosi", detail: `Agent logi · ${e.kind}`, icon: "bell" };
+  if (e.type === "log") return { title: e.message || "Agent logi", detail: `Agent logi · ${e.kind}`, icon: "bell" };
   const icon: IconName = e.kind === "online" ? "wifi" : e.kind === "offline" ? "power" : "wifiOff";
   return { title: STATUS_TITLE[e.kind] ?? e.kind, detail: REASON_LABEL[e.message ?? ""] ?? e.message ?? "", icon };
 }

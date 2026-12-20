@@ -83,7 +83,8 @@ export function Shell() {
     {
       title: "Nazorat",
       items: [
-        { to: "/alerts", label: "Ogohlantirishlar", icon: "alert", badge: openAlerts ?? undefined },
+        { to: "/alerts", label: "Xavflar", hint: "Ogohlantirishlar, hal qilish", icon: "alert", badge: openAlerts ?? undefined },
+        { to: "/logs", label: "Loglar", hint: "Barcha hodisalar, jonli", icon: "terminal" },
         ...(user.role === "republic" ? [{ to: "/updates", label: "Yangilanishlar", icon: "upload" as IconName }] : []),
       ],
     },
@@ -259,7 +260,8 @@ const PAGES: { title: string; to: string; words: string }[] = [
   { title: "Hududlar va maktablar", to: "/explore", words: "hudud viloyat tuman maktab jadval" },
   { title: "Kompyuterlar ro'yxati", to: "/devices", words: "kompyuter ro'yxat qurilma" },
   { title: "Tuzilmani boshqarish", to: "/org", words: "tuzilma boshqarish qo'shish tahrirlash o'chirish viloyat tuman maktab crud" },
-  { title: "Ogohlantirishlar", to: "/alerts", words: "ogohlantirish xavf alert tamper hardware" },
+  { title: "Xavflar (ogohlantirishlar)", to: "/alerts", words: "xavf ogohlantirish alert tamper hardware himoya hal qilish" },
+  { title: "Loglar — hodisalar jurnali", to: "/logs", words: "log loglar hodisa jurnal event jonli xato agent" },
   { title: "Agent yangilanishlari", to: "/updates", words: "yangilanish versiya reliz rollout" },
 ];
 

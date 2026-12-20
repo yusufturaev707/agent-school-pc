@@ -16,7 +16,7 @@ import { useLiveStatus } from "../hooks/LiveStatus";
 import { rangeQuery, useRange } from "../hooks/useRange";
 import { fmtAgo, fmtBytes, fmtNumber, fmtDate, fmtDateTime, fmtDayShort, fmtDuration, fmtMonth, fmtTime, toHours } from "../lib/format";
 import { addDays, rangeDays, type DateRange } from "../lib/range";
-import { ALERT_LABEL } from "../lib/labels";
+import { ALERT_LABEL, COMPONENT_LABEL } from "../lib/labels";
 
 type Tab = "activity" | "software" | "hardware" | "manage";
 const TABS: { key: Tab; label: string }[] = [
@@ -228,10 +228,6 @@ function SoftwareTab({ deviceId }: { deviceId: string }) {
 
 // ------------------------------------------------------------------ Qurilmalar (hardware)
 
-const KIND_LABEL: Record<string, string> = {
-  cpu: "Protsessor", motherboard: "Ona plata", ram: "Operativ xotira", disk: "Disk", gpu: "Videokarta", nic: "Tarmoq kartasi",
-};
-
 function HardwareTab({ deviceId }: { deviceId: string }) {
   const hw = useApi<{ components: Component[]; alerts: Alert[] }>(`/api/devices/${deviceId}/hardware`);
   const [busy, setBusy] = useState<number | null>(null);
@@ -292,7 +288,7 @@ function HardwareTab({ deviceId }: { deviceId: string }) {
             <tbody>
               {hw.data?.components.map((c, i) => (
                 <tr key={i} className={c.removed_at ? "row-removed" : undefined}>
-                  <td>{KIND_LABEL[c.kind] ?? c.kind}</td>
+                  <td>{COMPONENT_LABEL[c.kind] ?? c.kind}</td>
                   <td>{c.model || "—"}</td>
                   <td className="mono">{c.serial || "—"}</td>
                   <td className="muted">{c.slot || "—"}</td>

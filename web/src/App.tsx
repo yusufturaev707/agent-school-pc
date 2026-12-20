@@ -5,6 +5,7 @@ import { Shell } from "./components/Shell";
 import { TooltipProvider } from "./components/Tooltip";
 import { LiveStatusProvider } from "./hooks/LiveStatus";
 import { AlertsPage } from "./pages/AlertsPage";
+import { LogsPage } from "./pages/LogsPage";
 import { AnalyticsPage } from "./pages/analytics/AnalyticsPage";
 import { DevicePage } from "./pages/DevicePage";
 import { DevicesPage } from "./pages/DevicesPage";
@@ -44,6 +45,7 @@ export function App() {
               <Route path="devices" element={<DevicesPage />} />
               <Route path="devices/:id" element={<DevicePage />} />
               <Route path="alerts" element={<AlertsPage />} />
+              <Route path="logs" element={<LogsPage />} />
               {user.role === "republic" && <Route path="updates" element={<UpdatesPage />} />}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
