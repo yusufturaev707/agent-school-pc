@@ -101,6 +101,8 @@ export interface GeoSchool {
   no_connection: number;
   offline: number;
   broken: number;
+  /** hal qilinmagan ogohlantirishlar */
+  open_alerts: number;
 }
 
 export interface GeoDevice {

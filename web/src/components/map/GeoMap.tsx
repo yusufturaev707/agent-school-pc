@@ -36,6 +36,7 @@ import { geoIdFor } from "../charts/RegionMap";
 import { SeqLegend } from "../charts/Heatmap";
 import { seqBins } from "../charts/palette";
 import { STATUS_META } from "../Status";
+import { SCHOOL_STATE, type SchoolState, schoolState } from "../../lib/schools";
 import { BG_LAYER, blankStyle, firstSymbolLayer, loadBasemap, useBasemap } from "./basemap";
 
 setWorkerUrl(workerUrl);
@@ -101,6 +102,11 @@ export interface GeoMapProps {
   onInfo?: (info: MapInfo) => void;
   /** Chap tomondagi panel kengligi (xaritani markazlashda hisobga olinadi) */
   padLeft?: number;
+  /**
+   * Maktablar ro'yxatini sahifa o'zi beradi (masalan, filtrlangan). Berilsa, xarita ularni o'zi
+   * yuklamaydi; berilmasa (undefined) — fokus doirasidagi barcha maktablar serverdan olinadi.
+   */
+  schools?: GeoSchool[] | null;
 }
 
 type Colors = ReturnType<typeof readColors>;
@@ -144,19 +150,6 @@ const FONT_BOLD = ["Noto Sans Bold"];
 const UZ_BOUNDS: BBox = [55.9, 37.1, 73.2, 45.6];
 const AREA_H = { region: 90_000, district: 28_000 }; // 3D balandligi (m), eng katta qiymat uchun
 
-/** Maktab holati: kompyuterlarining qancha qismi onlayn (xaritadagi rang). */
-export type SchoolState = "good" | "warning" | "critical" | "none";
-export const SCHOOL_STATE: Record<SchoolState, { label: string; color: string }> = {
-  good: { label: "Ko'pi onlayn (80% va ko'p)", color: "var(--status-good)" },
-  warning: { label: "Qisman onlayn (40–80%)", color: "var(--status-warning)" },
-  critical: { label: "Kam onlayn (40% dan kam)", color: "var(--status-critical)" },
-  none: { label: "Kompyuter yo'q", color: "var(--state-off)" },
-};
-export function schoolState(s: GeoSchool): SchoolState {
-  if (!s.devices) return "none";
-  const share = s.online / s.devices;
-  return share >= 0.8 ? "good" : share >= 0.4 ? "warning" : "critical";
-}
 
 const shortName = (name: string) =>
   name
@@ -386,7 +379,7 @@ function installLayers(map: MapLibre, geo: GeoBoundaries, c: Colors, opts: { bas
 }
 
 export default function GeoMap(props: GeoMapProps) {
-  const { focus, metric, from, to, layers, mode, embedded, onSelect, picking, reloadKey = 0, onInfo, selected, padLeft = 0 } = props;
+  const { focus, metric, from, to, layers, mode, embedded, onSelect, picking, reloadKey = 0, onInfo, selected, padLeft = 0, schools: givenSchools } = props;
   const box = useRef<HTMLDivElement>(null);
   const labelsBox = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre | null>(null);
@@ -394,7 +387,9 @@ export default function GeoMap(props: GeoMapProps) {
   const [error, setError] = useState<string | null>(null);
   const [geo, setGeo] = useState<GeoBoundaries | null>(null);
   const [dbDistricts, setDbDistricts] = useState<GeoDistrict[] | null>(null);
-  const [schools, setSchools] = useState<GeoSchool[] | null>(null);
+  const [fetchedSchools, setSchools] = useState<GeoSchool[] | null>(null);
+  const ownSchools = givenSchools === undefined;
+  const schools = ownSchools ? fetchedSchools : givenSchools;
   const [devices, setDevices] = useState<Map<number, GeoDevice[]>>(new Map());
   const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode } | null>(null);
   const [zoom, setZoom] = useState(5);
@@ -422,7 +417,7 @@ export default function GeoMap(props: GeoMapProps) {
   }, [reloadKey]);
   const schoolScopeKey = JSON.stringify(focusScope);
   useEffect(() => {
-    if (!layers.schools && !layers.devices) return;
+    if (!ownSchools || (!layers.schools && !layers.devices)) return;
     let alive = true;
     fetchGeoSchools(JSON.parse(schoolScopeKey)).then(
       (r) => alive && setSchools(r.items),
@@ -431,7 +426,7 @@ export default function GeoMap(props: GeoMapProps) {
     return () => {
       alive = false;
     };
-  }, [schoolScopeKey, layers.schools, layers.devices, reloadKey]);
+  }, [schoolScopeKey, layers.schools, layers.devices, reloadKey, ownSchools]);
 
   const regionVals = useAnalytics({ metrics: [metric.id], dimensions: ["region"], from, to }, {}, reloadKey);
   // Tuman (yoki maktab) tanlanganda qiymatlar butun viloyat bo'yicha olinadi — qo'shnilar bilan taqqoslash uchun
@@ -791,13 +786,26 @@ export default function GeoMap(props: GeoMapProps) {
 
   // Maktab tanlansa — unga yaqinlashamiz (kompyuterlari ko'rinadigan darajagacha)
   const selSchool = selected?.kind === "school" ? selected.school.id : null;
+  const flewToSchool = useRef(false);
   useEffect(() => {
     const map = mapRef.current;
     const p = selSchool !== null ? schoolById.get(selSchool) : undefined;
     if (!map || !p) return;
+    flewToSchool.current = true;
     map.flyTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 14.5), duration: 900 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selSchool]);
+
+  // Tuman tanlansa (fokus o'zgarmasa ham) — uning chegarasiga yaqinlashamiz
+  const selDistrictGeo = selected?.kind === "district" ? match?.toGeo.get(selected.id) : undefined;
+  useEffect(() => {
+    const map = mapRef.current;
+    const b = selDistrictGeo ? districtsById.get(selDistrictGeo)?.bbox : undefined;
+    if (!map || !layersReady || !b) return;
+    const small = (box.current?.clientWidth ?? 1000) < 700;
+    map.fitBounds(geomBox(b), { padding: small ? 24 : 60, maxZoom: 11, duration: 900 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layersReady, selDistrictGeo]);
 
   // ---------------------------------------------------------------- fokusga uchish
   const focusKey = `${focus.level}:${focus.id ?? ""}:${focusRegionGeo ?? ""}:${focusDistrictGeo ?? ""}`;
@@ -809,6 +817,13 @@ export default function GeoMap(props: GeoMapProps) {
     const key = `${focusKey}|${padLeft}|${schoolById.size > 0}|${boxWidth}`;
     if (fittedKey.current === key) return;
     fittedKey.current = key;
+    // Havola orqali maktab tanlangan holda ochilganda (bir marta) — fokus hududiga emas, o'sha maktabga
+    const sel = selSchool !== null && !flewToSchool.current ? schoolById.get(selSchool) : undefined;
+    if (sel) {
+      flewToSchool.current = true;
+      map.flyTo({ center: [sel.lng, sel.lat], zoom: Math.max(map.getZoom(), 14.5), duration: 900 });
+      return;
+    }
     let b: BBox = UZ_BOUNDS;
     if (focus.level === "district" && focusDistrictGeo) b = districtsById.get(focusDistrictGeo)?.bbox ?? b;
     else if ((focus.level === "region" || focus.level === "district") && focusRegionGeo) b = regionsById.get(focusRegionGeo)?.bbox ?? b;

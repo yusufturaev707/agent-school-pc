@@ -84,9 +84,10 @@ type geoSchool struct {
 	NoConnection int64    `json:"no_connection"`
 	Offline      int64    `json:"offline"`
 	Broken       int64    `json:"broken"`
+	OpenAlerts   int64    `json:"open_alerts"` // hal qilinmagan ogohlantirishlar
 }
 
-// GET /api/geo/schools[?level=..&id=..] — maktablar: koordinata va kompyuterlarning hozirgi holati.
+// GET /api/geo/schools[?level=..&id=..] — maktablar: koordinata, kompyuterlarning hozirgi holati va ochiq xavflar soni.
 // Koordinatasi kiritilmagan maktablar ham qaytadi (latitude = null) — admin panel ularni
 // tuman markazi atrofida "taxminiy" ko'rsatadi va joylashuvni belgilashni taklif qiladi.
 func (s *Server) geoSchools(w http.ResponseWriter, r *http.Request, u auth.User) error {
@@ -101,10 +102,19 @@ func (s *Server) geoSchools(w http.ResponseWriter, r *http.Request, u auth.User)
 		       count(d.id) FILTER (WHERE d.status = 'online'),
 		       count(d.id) FILTER (WHERE d.status = 'no_connection'),
 		       count(d.id) FILTER (WHERE d.status = 'offline'),
-		       count(d.id) FILTER (WHERE d.condition = 'broken')
+		       count(d.id) FILTER (WHERE d.condition = 'broken'),
+		       coalesce(max(al.n), 0)
 		FROM schools sc
 		JOIN districts ds ON ds.id = sc.district_id
 		LEFT JOIN devices d ON d.school_id = sc.id AND d.uninstalled_at IS NULL
+		LEFT JOIN (
+			SELECT school_id, count(*) AS n FROM device_alerts
+			WHERE resolved_at IS NULL
+			  AND ($1::int2 IS NULL OR region_id = $1)
+			  AND ($2::int4 IS NULL OR district_id = $2)
+			  AND ($3::int4 IS NULL OR school_id = $3)
+			GROUP BY school_id
+		) al ON al.school_id = sc.id
 		WHERE ($1::int2 IS NULL OR ds.region_id = $1)
 		  AND ($2::int4 IS NULL OR sc.district_id = $2)
 		  AND ($3::int4 IS NULL OR sc.id = $3)
@@ -117,7 +127,7 @@ func (s *Server) geoSchools(w http.ResponseWriter, r *http.Request, u auth.User)
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (geoSchool, error) {
 		var x geoSchool
 		err := row.Scan(&x.ID, &x.DistrictID, &x.RegionID, &x.Code, &x.Name, &x.Latitude, &x.Longitude,
-			&x.Devices, &x.Online, &x.NoConnection, &x.Offline, &x.Broken)
+			&x.Devices, &x.Online, &x.NoConnection, &x.Offline, &x.Broken, &x.OpenAlerts)
 		return x, err
 	})
 	if err != nil {

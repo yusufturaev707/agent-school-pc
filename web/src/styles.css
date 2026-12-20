@@ -187,6 +187,7 @@ h3 { font-size: 0.9375rem; margin-bottom: 0.75rem; }
 
 .row { display: flex; align-items: center; gap: 0.75rem; }
 .row--wrap { flex-wrap: wrap; }
+.row--between { justify-content: space-between; }
 .row-between { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: 0.75rem; }
 /* ustunlar soni ekranga qarab, lekin ko'pi bilan 2 / 3 ta — kartalar qatorlarda teng taqsimlanadi */
@@ -971,3 +972,23 @@ a.insight:hover { filter: brightness(0.97); text-decoration: none; }
 @media (max-width: 40rem) {
   .filterbar .select-field { flex: 1 1 100%; }
 }
+
+/* =====================================================================
+   Tumanlar va Maktablar sahifalari
+   ===================================================================== */
+.select-field--inline { min-width: 12rem; }
+.select-field--inline > input { height: 2.125rem; min-height: 2.125rem; }
+.cell-split { display: flex; flex-direction: column; align-items: flex-end; gap: 0.375rem; min-width: 8.5rem; }
+.cell-split .split { width: 100%; }
+.mini-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.mini-bars li + li { border-top: 1px solid var(--divider); }
+.mini-bars button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name val" "bar bar"; align-items: center; gap: 0.375rem 0.75rem; padding: 0.5rem 0.375rem; border: 0; border-radius: 0.5rem; background: transparent; color: var(--on-surface); font: inherit; font-size: 0.8125rem; text-align: left; cursor: pointer; }
+.mini-bars button:hover { background: var(--surface-1); }
+.mini-bars button > b { grid-area: val; text-align: right; }
+.mini-bars .meter { grid-area: bar; min-width: 0; height: 0.25rem; }
+.mini-bars__name { grid-area: name; display: flex; flex-direction: column; min-width: 0; font-weight: 600; }
+.mini-bars__name, .mini-bars__name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-bars__name small { font-weight: 400; font-size: 0.75rem; color: var(--on-surface-variant); }
+/* Tor ekranda filtrdagi segmentli tanlov sig'masa — gorizontal aylantiriladi (kesilib qolmaydi) */
+.filterbar .segmented { overflow-x: auto; scrollbar-width: none; flex: none; }
+.filterbar .segmented button { flex: none; }

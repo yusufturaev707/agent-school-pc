@@ -1478,3 +1478,84 @@ func TestLogsAndAlerts(t *testing.T) {
 		t.Fatalf("bola tugunlar: %s %+v", sum2.ChildLevel, sum2.ByChild)
 	}
 }
+
+// TestDistrictStats — tumanlar statistikasi (bo'sh tuman ham ro'yxatda) va maktablardagi ochiq xavflar soni.
+func TestDistrictStats(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var regionID int
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM regions WHERE code = $1`, "r"+e.suffix).Scan(&regionID)
+	scope := fmt.Sprintf("level=region&id=%d", regionID)
+	school := e.schoolID()
+	e.exec(`INSERT INTO districts (region_id, code, name) VALUES ($1, 'd2', 'Bo''sh tuman')`, regionID)
+	e.exec(`UPDATE schools SET latitude = 41.3, longitude = 69.2 WHERE id = $1`, school)
+	ids := map[string]string{}
+	for i, st := range []string{"online", "online", "no_connection", "offline"} {
+		var id string
+		err := e.pool.QueryRow(ctx, `INSERT INTO devices (school_id, district_id, region_id, hostname, os, status, token_hash)
+			SELECT s.id, s.district_id, d.region_id, $2, 'windows', $3, $4 FROM schools s JOIN districts d ON d.id = s.district_id WHERE s.id = $1
+			RETURNING id`, school, fmt.Sprintf("DS-%d", i), st, fmt.Sprintf("ds-%d-%s", i, e.suffix)).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[fmt.Sprint(i)] = id
+	}
+	e.exec(`UPDATE devices SET condition = 'broken' WHERE id = $1`, ids["3"])
+	e.exec(`UPDATE devices SET uninstalled_at = now() WHERE id = $1`, ids["1"]) // o'chirilgan — hisoblanmaydi
+	for _, dev := range []string{ids["0"], ids["0"], ids["2"]} {
+		e.exec(`INSERT INTO device_alerts (device_id, region_id, district_id, school_id, category, kind, occurred_at)
+			SELECT id, region_id, district_id, school_id, 'hardware', 'removed', now() FROM devices WHERE id = $1`, dev)
+	}
+	e.exec(`UPDATE device_alerts SET resolved_at = now() WHERE id = (SELECT max(id) FROM device_alerts WHERE device_id = $1)`, ids["2"])
+
+	var ds struct {
+		Items []struct {
+			Name         string `json:"name"`
+			RegionName   string `json:"region_name"`
+			Schools      int    `json:"schools"`
+			Located      int    `json:"located"`
+			Covered      int    `json:"schools_covered"`
+			Devices      int    `json:"devices"`
+			Online       int    `json:"online"`
+			NoConnection int    `json:"no_connection"`
+			Offline      int    `json:"offline"`
+			Broken       int    `json:"broken"`
+			OpenAlerts   int    `json:"open_alerts"`
+			AlertDevices int    `json:"alert_devices"`
+		} `json:"items"`
+	}
+	e.call("GET", "/api/stats/districts?"+scope, "", nil, 200, &ds)
+	if len(ds.Items) != 2 || ds.Items[0].Name != "Bo'sh tuman" || ds.Items[0].Devices != 0 || ds.Items[0].Schools != 0 {
+		t.Fatalf("tumanlar (bo'sh tuman ham, nom bo'yicha): %+v", ds.Items)
+	}
+	d := ds.Items[1]
+	if d.Name != "Test tuman" || d.RegionName != "Test viloyat" || d.Schools != 1 || d.Located != 1 || d.Covered != 1 ||
+		d.Devices != 3 || d.Online != 1 || d.NoConnection != 1 || d.Offline != 1 || d.Broken != 1 || d.OpenAlerts != 2 || d.AlertDevices != 1 {
+		t.Fatalf("tuman statistikasi: %+v", d)
+	}
+
+	var sr struct {
+		Items []struct {
+			Devices    int `json:"devices"`
+			OpenAlerts int `json:"open_alerts"`
+		} `json:"items"`
+	}
+	e.call("GET", "/api/geo/schools?"+scope, "", nil, 200, &sr)
+	if len(sr.Items) != 1 || sr.Items[0].Devices != 3 || sr.Items[0].OpenAlerts != 2 {
+		t.Fatalf("maktab ochiq xavflari: %+v", sr.Items)
+	}
+
+	// Boshqa viloyat foydalanuvchisi: bu viloyat — 403, o'z doirasi — bo'sh
+	e.exec(`INSERT INTO regions (code, name) VALUES ($1, 'Boshqa viloyat')`, "q"+e.suffix)
+	hash, _ := auth.HashPassword("region-password-1")
+	e.exec(`INSERT INTO users (username, password_hash, role, region_id) SELECT $1, $2, 'region', id FROM regions WHERE code = $3`, "dst"+e.suffix, hash, "q"+e.suffix)
+	var login struct {
+		AccessToken string `json:"access_token"`
+	}
+	e.call("POST", "/api/auth/login", "", map[string]string{"username": "dst" + e.suffix, "password": "region-password-1"}, 200, &login)
+	e.call("GET", "/api/stats/districts?"+scope, login.AccessToken, nil, 403, nil)
+	e.call("GET", "/api/stats/districts", login.AccessToken, nil, 200, &ds)
+	if len(ds.Items) != 0 {
+		t.Fatalf("boshqa viloyat doirasi: %+v", ds.Items)
+	}
+}

@@ -15,7 +15,8 @@ import { StatusBadge } from "./Status";
 export const ROLE_LABEL: Record<Level, string> = { republic: "Respublika", region: "Viloyat", district: "Tuman", school: "Maktab" };
 
 /** "Tuzilma" bo'limi nomi foydalanuvchi darajasiga qarab: respublika -> Hududlar, viloyat -> Tumanlar ... */
-const EXPLORE_LABEL: Record<Level, string> = { republic: "Hududlar", region: "Tumanlar", district: "Maktablar", school: "Maktab" };
+// "Tumanlar" va "Maktablar" endi alohida sahifalar — kesim sahifasi foydalanuvchi doirasi nomi bilan
+const EXPLORE_LABEL: Record<Level, string> = { republic: "Hududlar", region: "Viloyat kesimi", district: "Tuman kesimi", school: "Maktab" };
 
 const RAIL_KEY = "school-agent.rail";
 
@@ -75,6 +76,9 @@ export function Shell() {
       items: [
         { to: "/map", label: "Xarita", hint: "2D / 3D, maktablar", icon: "map" },
         { to: "/explore", label: EXPLORE_LABEL[user.role], icon: user.role === "republic" ? "grid" : "school" },
+        // Tuman admini uchun "Tumanlar" — bitta qator, maktab admini uchun ikkalasi ham ma'nosiz
+        ...(user.role === "republic" || user.role === "region" ? [{ to: "/districts", label: "Tumanlar", hint: "Xaritada, reyting", icon: "pin" as IconName }] : []),
+        ...(user.role !== "school" ? [{ to: "/schools", label: "Maktablar", hint: "Xaritada, holati", icon: "school" as IconName }] : []),
         { to: "/devices", label: "Kompyuterlar", icon: "monitor", count: total ?? undefined },
         // Maktab admini tuzilmani o'zgartira olmaydi — menyuda ko'rsatilmaydi
         ...(user.role !== "school" ? [{ to: "/org", label: "Tuzilmani boshqarish", hint: "Viloyat, tuman, maktab qo'shish", icon: "edit" as IconName }] : []),
@@ -258,6 +262,8 @@ const PAGES: { title: string; to: string; words: string }[] = [
   { title: "Tahlil — hisobot konstruktori", to: "/analytics", words: "tahlil hisobot statistika konstruktor analytics" },
   { title: "Xarita (2D / 3D)", to: "/map", words: "xarita map 3d hudud viloyat tuman maktab joylashuv" },
   { title: "Hududlar va maktablar", to: "/explore", words: "hudud viloyat tuman maktab jadval" },
+  { title: "Tumanlar (xaritada)", to: "/districts", words: "tuman tumanlar shahar xarita reyting onlayn" },
+  { title: "Maktablar (xaritada)", to: "/schools", words: "maktab maktablar xarita joylashuv koordinata holat" },
   { title: "Kompyuterlar ro'yxati", to: "/devices", words: "kompyuter ro'yxat qurilma" },
   { title: "Tuzilmani boshqarish", to: "/org", words: "tuzilma boshqarish qo'shish tahrirlash o'chirish viloyat tuman maktab crud" },
   { title: "Xavflar (ogohlantirishlar)", to: "/alerts", words: "xavf ogohlantirish alert tamper hardware himoya hal qilish" },

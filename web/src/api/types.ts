@@ -371,3 +371,24 @@ export interface AlertSummary {
   child_level: "region" | "district" | "school" | null;
   by_child: { id: number; name: string; code?: string; alerts: number }[];
 }
+
+/** GET /api/stats/districts — doiradagi tumanlar (hozirgi holat) */
+export interface DistrictStat {
+  id: number;
+  name: string;
+  region_id: number;
+  region_name: string;
+  region_code: string;
+  schools: number;
+  /** koordinatasi kiritilgan maktablar */
+  located: number;
+  /** kamida bitta kompyuteri bor maktablar */
+  schools_covered: number;
+  devices: number;
+  online: number;
+  no_connection: number;
+  offline: number;
+  broken: number;
+  open_alerts: number;
+  alert_devices: number;
+}

@@ -75,6 +75,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/stats/overview", s.user(s.statsOverview))
 	mux.HandleFunc("GET /api/stats/schools", s.user(s.statsSchools))
 	mux.HandleFunc("GET /api/stats/command", s.user(s.statsCommand))
+	mux.HandleFunc("GET /api/stats/districts", s.user(s.statsDistricts))
 	mux.HandleFunc("GET /api/events", s.user(s.events))
 	mux.HandleFunc("GET /api/events/stats", s.user(s.eventStats))
 	mux.HandleFunc("GET /api/alerts", s.user(s.listAlerts))
