@@ -70,6 +70,7 @@ internet bo'lmasa xarita fonsiz ishlaydi, qolgan hamma narsa ichki tarmoqda to'l
 |---|---|
 | Xarita | O'zbekiston: viloyat, tuman, maktab, kompyuter; 2D / 3D; qatlamlarni yoqish-o'chirish (pastda) |
 | Umumiy panel | hozir onlayn (jonli), maktablar qamrovi, KPI, kun davomida faollik (bugun / kecha), tizim salomatligi (agent versiyalari), hududlar xaritasi va reytingi, dasturlar, OT (eskirganlari ogohlantirish bilan), qurilmalar holati, uskuna o'zgarishlari, e'tibor talab qiladigan maktablar (CSV), jonli hodisalar. Holat — 30 soniyada va jonli xabarda, grafiklar — 5 daqiqada yangilanadi; davr URL'da (`?range=`) |
+| Boshqaruv markazi | rahbar uchun bir qarashda: bazadagi haqiqiy sonlardan qoida bo'yicha tuzilgan xulosalar (eng faol / eng past hudud, ogohlantirishlar o'sishi, buzilgan himoya, eskirgan OT, eski agent), "hozir ishlayapti" halqasi, hududlar reytingi (eng yaxshi / eng past / alifbo) va tanlangan hudud tafsiloti ("asosiy muammo"), xavfsizlik indeksi (tekshiruvlar o'rtachasi), hal qilinmagan ogohlantirishlar turi bo'yicha, jonli agent oqimi. Doira (respublika → viloyat → tuman → maktab) foydalanuvchi huquqiga qarab; 30 soniyada yangilanadi |
 | Tahlil | **hisobot konstruktori** — istalgan ko'rsatkichni istalgan kesimda (pastda) |
 | Hududlar | respublika → viloyat → tuman → maktab → kompyuterlar; xarita, saralanadigan jadval, CSV |
 | Tuzilmani boshqarish | viloyat, tuman, maktab qo'shish / tahrirlash / ko'chirish / o'chirish (pastda) |

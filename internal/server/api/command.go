@@ -437,9 +437,10 @@ func buildInsights(level, child auth.Level, totals cmdNode, children []cmdNode, 
 	return out
 }
 
-// activityDelta — "bugun yoqilganlar kechagi shu vaqtdagidan N% ko'p/kam" (kecha ma'lumot bo'lmasa — "").
+// activityDelta — "bugun yoqilganlar kechagi shu vaqtdagidan N% ko'p/kam".
+// Kecha minDevices dan kam kompyuter yoqilgan bo'lsa foiz shovqin bo'ladi — "" qaytaradi.
 func activityDelta(n cmdNode) string {
-	if n.ActiveYesterday == 0 {
+	if n.ActiveYesterday < minDevices {
 		return ""
 	}
 	d := float64(n.ActiveToday-n.ActiveYesterday) / float64(n.ActiveYesterday) * 100

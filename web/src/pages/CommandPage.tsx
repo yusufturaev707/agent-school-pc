@@ -87,7 +87,8 @@ export function CommandPage() {
       {cc.error && !data ? (
         <Card title="Bugungi asosiy xulosalar" error={cc.error}>{null}</Card>
       ) : (
-        <section className="insights" aria-label="Bugungi asosiy xulosalar" aria-busy={cc.loading && !data}>
+        <div className="cq">
+          <section className="insights" aria-label="Bugungi asosiy xulosalar" aria-busy={cc.loading && !data}>
           {!data && [0, 1, 2].map((i) => <div key={i} className="insight is-loading" />)}
           {data?.insights.length === 0 && <div className="insight tone-neutral">Ma'lumot hali mavjud emas — doirada kompyuter yo'q.</div>}
           {data?.insights.map((i, k) => {
@@ -112,7 +113,8 @@ export function CommandPage() {
               </div>
             );
           })}
-        </section>
+          </section>
+        </div>
       )}
 
       {/* ---------------- Halqa + reyting + tafsilot ---------------- */}
@@ -130,7 +132,8 @@ export function CommandPage() {
       </div>
 
       {/* ---------------- Xavfsizlik, ogohlantirishlar, oqim ---------------- */}
-      <div className="grid-3">
+      <div className="cq">
+      <div className="cmd-bottom">
         <Card
           title="Xavfsizlik indeksi"
           subtitle="Quyidagi tekshiruvlardan o'tgan kompyuterlar ulushining o'rtachasi"
@@ -201,6 +204,7 @@ export function CommandPage() {
             })}
           </div>
         </Card>
+      </div>
       </div>
     </>
   );
@@ -366,7 +370,8 @@ function Detail({ node: n, child, rank, ranked, avg, avgLabel }: { node: Command
   const p = round1(pct(n));
   const issue = mainIssue(n);
   const link = child === "school" ? `/devices${qs({ level: "school", id: n.id })}` : `/explore${qs({ level: child, id: n.id })}`;
-  const delta = n.active_yesterday ? Math.round(((n.active_today - n.active_yesterday) / n.active_yesterday) * 100) : null;
+  // Kecha 5 tadan kam yoqilgan bo'lsa foiz shovqin bo'ladi (backenddagi minDevices bilan bir xil).
+  const delta = n.active_yesterday >= 5 ? Math.round(((n.active_today - n.active_yesterday) / n.active_yesterday) * 100) : null;
   return (
     <section className="card detail" aria-live="polite" aria-label={`Tanlangan ${CHILD[child].one}`}>
       <div className="label" style={{ color: "var(--primary)" }}>
@@ -409,7 +414,7 @@ function Detail({ node: n, child, rank, ranked, avg, avgLabel }: { node: Command
           <span className="tile-value">{fmtNumber(n.no_connection)}</span>
         </div>
         <div className="tile tile--flat" title="Bugun kamida bir marta yoqilgan kompyuterlar; kechagi shu vaqt bilan solishtiriladi">
-          <span className="tile-label">Bugun yoqilgan</span>
+          <span className="tile-label">Bugun faol</span>
           <span className="tile-value">{fmtNumber(n.active_today)}</span>
           {delta !== null && (
             <span className="tile-note">
