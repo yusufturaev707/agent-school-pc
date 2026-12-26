@@ -23,7 +23,7 @@ setWorkerUrl(workerUrl);
 /*
  * Kompyuterlar sahifasi xaritasi — filtrga mos kompyuterlar maktab nuqtalarida (kompyuter joylashuvi =
  * maktab joylashuvi). Yaqin nuqtalar guruhlanadi (klaster), raqam — kompyuterlar soni. Rang — ko'pchilik
- * kompyuterlarning holati (onlayn / yoniq, aloqa yo'q / o'chiq). Nuqtani bossangiz — maktab ma'lumoti va
+ * kompyuterlarning holati (onlayn / aloqa yo'q / o'chiq). Nuqtani bossangiz — maktab ma'lumoti va
  * "faqat shu maktab" tugmasi. Asos xarita — OpenFreeMap (internet bo'lmasa fonsiz).
  */
 

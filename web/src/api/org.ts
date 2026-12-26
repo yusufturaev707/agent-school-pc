@@ -59,7 +59,7 @@ export const ORG_TEXT: Record<OrgKind, { one: string; many: string; add: string;
     many: "Viloyatlar",
     add: "Viloyat qo'shish",
     child: "Tumanlar",
-    codeHint: "Kichik lotin harflari: andijon, toshkent-sh … (xaritada viloyat shu kod bilan topiladi)",
+    codeHint: "Kichik lotin harflari, masalan: andijon. Xaritada viloyat shu kod bilan topiladi",
     codePattern: "[a-z0-9][a-z0-9_\\-]{0,15}",
   },
   district: {
@@ -67,7 +67,7 @@ export const ORG_TEXT: Record<OrgKind, { one: string; many: string; add: string;
     many: "Tumanlar",
     add: "Tuman qo'shish",
     child: "Maktablar",
-    codeHint: "SOATO kodi tavsiya etiladi (masalan 1703202) — xaritadagi tuman chegarasiga avtomatik bog'lanadi",
+    codeHint: "SOATO kodi, masalan: 1703202. Xaritadagi tuman chegarasi shu kod bilan topiladi",
     codePattern: "[A-Za-z0-9][A-Za-z0-9_.\\-]{0,15}",
   },
   school: {

@@ -10,10 +10,12 @@ interface CardProps {
   loading?: boolean;
   error?: string | null;
   empty?: boolean;
+  /** Bo'sh holat matni (standart: "Bu davr uchun ma'lumot yo'q") */
+  emptyText?: string;
   children: ReactNode;
 }
 
-export function Card({ title, subtitle, actions, table, loading, error, empty, children }: CardProps) {
+export function Card({ title, subtitle, actions, table, loading, error, empty, emptyText, children }: CardProps) {
   const [showTable, setShowTable] = useState(false);
   return (
     <section className="card">
@@ -35,7 +37,7 @@ export function Card({ title, subtitle, actions, table, loading, error, empty, c
         {error ? (
           <p className="error">{error}</p>
         ) : empty ? (
-          <p className="muted empty">{loading ? "Yuklanmoqda…" : "Bu davr uchun ma'lumot yo'q"}</p>
+          <p className="muted empty">{loading ? "Yuklanmoqda…" : (emptyText ?? "Bu davr uchun ma'lumot yo'q")}</p>
         ) : showTable && table ? (
           <div className="table-wrap">{table}</div>
         ) : (

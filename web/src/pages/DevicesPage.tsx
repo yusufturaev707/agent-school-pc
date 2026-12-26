@@ -24,7 +24,7 @@ const VIEWS: { key: View; label: string }[] = [
   { key: "map", label: "Xarita" },
   { key: "table", label: "Jadval" },
 ];
-const SORTS = new Set<DeviceSort>(["", "hostname", "school", "last_seen", "cpu", "ram", "disk"]);
+const SORTS = new Set<DeviceSort>(["", "hostname", "school", "last_seen", "ip", "cpu", "ram", "disk"]);
 const EXPORT_MAX = 50_000; // server bilan bir xil (api.maxExportRows)
 
 /**
@@ -132,7 +132,7 @@ export function DevicesPage() {
   };
   const chips = [
     ...Object.entries(selected).flatMap(([id, keys]) => keys.map((key) => ({ id, key, title: facetById.get(id)?.label ?? id, value: labelOf(id, key) }))),
-    ...(q ? [{ id: "q", key: q, title: "Nomi", value: q }] : []),
+    ...(q ? [{ id: "q", key: q, title: "Qidiruv", value: q }] : []),
   ];
 
   // ---------------------------------------------------------------- CSV
@@ -143,7 +143,7 @@ export function DevicesPage() {
       const page = await api<Page<DeviceRow>>(`/api/devices${qsMulti({ ...filter, sort, export: "1", page_size: EXPORT_MAX })}`);
       downloadCsv(
         "kompyuterlar.csv",
-        ["Kompyuter", "Holat", "Maktab", "Tuman", "Hudud", "Operatsion tizim", "Protsessor ishlab chiqaruvchisi", "Protsessor", "Protsessor avlodi", "Videokarta", "Videokarta turi", "RAM (GB)", "RAM turi", "Disk turi", "Disk (GB)", "Kamera", "Oxirgi signal", "Agent versiyasi", "Kenglik", "Uzunlik"],
+        ["Kompyuter", "Holat", "Maktab", "Tuman", "Hudud", "Operatsion tizim", "Protsessor ishlab chiqaruvchisi", "Protsessor", "Protsessor avlodi", "Videokarta", "Videokarta turi", "RAM (GB)", "RAM turi", "Disk turi", "Disk (GB)", "Kamera", "Ichki IP", "Tashqi IP", "MAC manzil", "Oxirgi signal", "Agent versiyasi", "Kenglik", "Uzunlik"],
         page.items.map((d) => [
           d.hostname,
           STATUS_META[d.status].label,
@@ -161,6 +161,9 @@ export function DevicesPage() {
           DISK_TYPE_LABEL[d.disk_type ?? ""] ?? "",
           d.disk_gb,
           d.has_camera == null ? "" : d.has_camera ? "Bor" : "Yo'q",
+          d.local_ip ?? "",
+          d.public_ip ?? "",
+          d.mac ?? "",
           fmtDateTime(d.last_seen_at),
           d.agent_version,
           d.latitude?.toFixed(6),
@@ -226,7 +229,7 @@ export function DevicesPage() {
         <section className="stat-strip" aria-live="polite">
           <Stat label="Topildi" value={found === null ? "…" : fmtNumber(found)} sub={scopeTotal.data ? `${pct(found, scopeTotal.data.total)} · jami ${fmtNumber(scopeTotal.data.total)} tadan` : undefined} />
           <Stat label="Onlayn" color={STATUS_META.online.color} value={online === null ? "…" : fmtNumber(online)} sub={pct(online, found)} />
-          <Stat label="Yoniq, aloqa yo'q" color={STATUS_META.no_connection.color} value={noConn === null ? "…" : fmtNumber(noConn)} sub={pct(noConn, found)} />
+          <Stat label="Aloqa yo'q" color={STATUS_META.no_connection.color} value={noConn === null ? "…" : fmtNumber(noConn)} sub={pct(noConn, found)} />
           <Stat
             label="Eskirgan protsessor"
             value={outdated === null ? "…" : fmtNumber(outdated)}
@@ -282,7 +285,7 @@ export function DevicesPage() {
               <div className="row row--wrap" style={{ gap: 8 }}>
                 <label className="search devices-search">
                   <Ic name="search" size="s" />
-                  <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Kompyuter nomi…" aria-label="Kompyuter nomi bo'yicha qidirish" />
+                  <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Nomi, IP yoki MAC…" aria-label="Kompyuter nomi, IP yoki MAC manzili bo'yicha qidirish" title="Kompyuter nomi, ichki yoki tashqi IP (boshidan: 192.168.1.), MAC (ajratgichsiz ham: e89c25) yoki Machine UUID" />
                 </label>
                 <button className="btn-ghost btn-sm" onClick={exportCsv} disabled={exporting || found === 0} title={`Filtrga mos kompyuterlar (ko'pi bilan ${fmtNumber(EXPORT_MAX)} ta)`}>
                   <Ic name="download" size="xs" /> {exporting ? "Tayyorlanmoqda…" : "CSV"}
@@ -415,6 +418,12 @@ function DeviceSheet({ device: d, onClose }: { device: DeviceRow; onClose: () =>
         </dd>
         <dt>Oxirgi aloqa</dt>
         <dd>{fmtAgo(d.last_seen_at)}</dd>
+        <dt>Ichki IP</dt>
+        <dd className="mono">{d.local_ip ?? <span className="muted">Aniqlanmagan</span>}</dd>
+        <dt>Tashqi IP</dt>
+        <dd className="mono">{d.public_ip ?? <span className="muted">Aniqlanmagan</span>}</dd>
+        <dt>MAC manzil</dt>
+        <dd className="mono">{d.mac ?? <span className="muted">Aniqlanmagan</span>}</dd>
         <dt>Operatsion tizim</dt>
         <dd>{d.os_version || OS_LABEL[d.os]}</dd>
         <dt>Protsessor</dt>

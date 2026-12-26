@@ -66,3 +66,62 @@ export function isOutdatedGen(gen: string): boolean {
   if (core) return Number(core[1]) <= 7;
   return gen === "Intel Core 2" || gen === "AMD Ryzen 1000" || /^AMD (FX|Phenom|Sempron|A\/E-seriya)/.test(gen);
 }
+
+// ---------------------------------------------------------------- ishlab chiqaruvchi
+
+/**
+ * Disk ishlab chiqaruvchisi. Windows WMI va Linux lsblk disk ishlab chiqaruvchisini bermaydi
+ * ("(Standard disk drives)" yoki bo'sh) — shuning uchun model nomi/kodidan aniqlanadi:
+ * "WDC WD10EZEX-08WN4A0" → Western Digital, "ST1000DM010" → Seagate, "CT500MX500SSD1" → Crucial.
+ */
+const DISK_VENDORS: [RegExp, string][] = [
+  [/samsung|^mz[a-z0-9]{2}|^pm9\d\d|^hd\d{3}[a-z]j/i, "Samsung"],
+  [/^wdc|^wd[_ ]?[a-z0-9]|western digital|^wds\d/i, "Western Digital"],
+  [/^st\d|seagate|barracuda/i, "Seagate"],
+  [/toshiba|^thnsn|^dt01|^mq0|^hdwd/i, "Toshiba"],
+  [/kioxia|^kbg|^kxg/i, "Kioxia"],
+  [/kingston|^sa400|^sv300|^suv|^skc|^snv|^sedc|^a2000|^nv[12]/i, "Kingston"],
+  [/crucial|^ct\d{3,4}(mx|bx|p\d)/i, "Crucial"],
+  [/micron|^mtfd/i, "Micron"],
+  [/sk ?hynix|^hfs\d|^hfm\d|^bc\d{3}|^pc\d{3}/i, "SK hynix"],
+  [/hgst|hitachi|^hts\d|^hds\d|^hua\d/i, "HGST (Hitachi)"],
+  [/intel|^ssdsc|^ssdpe/i, "Intel"],
+  [/sandisk|^sdssd|^sd[0-9a-z]{2}\d/i, "SanDisk"],
+  [/adata|^su\d{3}|^sx\d{4}|^legend/i, "ADATA"],
+  [/apacer|^as\d{3}/i, "Apacer"],
+  [/netac/i, "Netac"],
+  [/silicon power|^spcc/i, "Silicon Power"],
+  [/transcend|^ts\d+g/i, "Transcend"],
+  [/patriot|^p210|^burst/i, "Patriot"],
+  [/goodram|^ssdpr/i, "Goodram"],
+  [/lexar/i, "Lexar"],
+  [/liteon|lite-on|^cv\d-|^lcs-/i, "Lite-On"],
+  [/team|^t253/i, "TeamGroup"],
+  [/pny/i, "PNY"],
+  [/gigabyte|^gp-g/i, "Gigabyte"],
+  [/corsair/i, "Corsair"],
+  [/hikvision|^hs-ssd/i, "Hikvision"],
+  [/smartbuy/i, "SmartBuy"],
+  [/colorful/i, "Colorful"],
+  [/maxtor/i, "Maxtor"],
+  [/fujitsu|^mhv\d|^mja/i, "Fujitsu"],
+  [/vbox|virtualbox/i, "VirtualBox (virtual)"],
+  [/vmware/i, "VMware (virtual)"],
+  [/qemu/i, "QEMU (virtual)"],
+  [/hyper-v|msft virtual/i, "Hyper-V (virtual)"],
+];
+
+/** WMI/lsblk "vendor" maydonidagi ma'nosiz qiymatlar */
+const VENDOR_NOISE = /^\(?standard|^ata$|^nvme$|^scsi$|^generic|^unknown|^none$|^$/i;
+
+export function diskVendor(model: string, vendor?: string | null): string | null {
+  const v = (vendor ?? "").trim();
+  if (v && !VENDOR_NOISE.test(v)) return v;
+  // Windows model oldiga shina nomini qo'shadi: "NVMe WD_BLACK SN850X", "ATA KINGSTON SA400"
+  const m = model.trim().replace(/^(nvme|ata|scsi|sata)\s+/i, "");
+  for (const [re, name] of DISK_VENDORS) if (re.test(m)) return name;
+  return null;
+}
+
+/** "Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz" → "Intel Core i5-8400 CPU @ 2.80GHz" */
+export const cleanModel = (s: string) => s.replace(/\((R|TM|tm|r)\)/g, "").replace(/\s{2,}/g, " ").trim();

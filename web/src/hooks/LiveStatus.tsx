@@ -9,6 +9,7 @@ import type { DeviceStatus, LiveEvent } from "../api/types";
  * Ulanish: token URL'da emas, birinchi xabarda yuboriladi — proxy loglariga tushmaydi.
  *
  * - `overrides` — oxirgi kelgan holatlar (ro'yxatdagi kompyuterlar darhol yangilanadi)
+ * - `reasons`   — shu holatlarning sababi (masalan offline + "sleep" — uyqu rejimida)
  * - `version`   — har yangi xabarda oshadi (statistikani qayta yuklash uchun signal)
  * - `events`    — oxirgi 50 ta xabar (yangisi birinchi) — "jonli lenta" uchun
  */
@@ -16,15 +17,18 @@ interface LiveState {
   connected: boolean;
   version: number;
   overrides: ReadonlyMap<string, DeviceStatus>;
+  reasons: ReadonlyMap<string, string>;
   events: readonly LiveEvent[];
 }
 
 const MAX_EVENTS = 50;
-const LiveContext = createContext<LiveState>({ connected: false, version: 0, overrides: new Map(), events: [] });
+const EMPTY: LiveState = { connected: false, version: 0, overrides: new Map(), reasons: new Map(), events: [] };
+const LiveContext = createContext<LiveState>(EMPTY);
 
 export function LiveStatusProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<LiveState>({ connected: false, version: 0, overrides: new Map(), events: [] });
+  const [state, setState] = useState<LiveState>(EMPTY);
   const overrides = useRef(new Map<string, DeviceStatus>());
+  const reasons = useRef(new Map<string, string>());
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -49,13 +53,18 @@ export function LiveStatusProvider({ children }: { children: ReactNode }) {
         }
         if (ev.type === "status") {
           overrides.current.set(ev.device_id, ev.status);
-          if (overrides.current.size > 5000) overrides.current.clear(); // xotira cheksiz o'smasin
+          reasons.current.set(ev.device_id, ev.reason);
+          if (overrides.current.size > 5000) {
+            overrides.current.clear(); // xotira cheksiz o'smasin
+            reasons.current.clear();
+          }
         }
         // status ham, alert ham — statistikani yangilash uchun signal
         setState((s) => ({
           connected: true,
           version: s.version + 1,
           overrides: new Map(overrides.current),
+          reasons: new Map(reasons.current),
           events: [ev, ...s.events].slice(0, MAX_EVENTS),
         }));
       };

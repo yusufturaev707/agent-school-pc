@@ -15,6 +15,7 @@ import {
 } from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAnalytics } from "../../api/analytics";
+import { useUser } from "../../auth/AuthContext";
 import {
   type BBox,
   type DistrictProps,
@@ -379,6 +380,7 @@ function installLayers(map: MapLibre, geo: GeoBoundaries, c: Colors, opts: { bas
 }
 
 export default function GeoMap(props: GeoMapProps) {
+  const user = useUser();
   const { focus, metric, from, to, layers, mode, embedded, onSelect, picking, reloadKey = 0, onInfo, selected, padLeft = 0, schools: givenSchools } = props;
   const box = useRef<HTMLDivElement>(null);
   const labelsBox = useRef<HTMLDivElement>(null);
@@ -433,7 +435,10 @@ export default function GeoMap(props: GeoMapProps) {
   const focusDistrictId =
     focus.level === "district" ? Number(focus.id) : focus.level === "school" ? schools?.find((x) => String(x.id) === String(focus.id))?.district_id : undefined;
   const parentRegion = focusDistrictId !== undefined ? dbDistricts?.find((d) => d.id === focusDistrictId)?.region_id : undefined;
-  const valuesScope = focus.level === "district" || focus.level === "school" ? (parentRegion !== undefined ? { level: "region", id: parentRegion } : null) : focusScope;
+  // Tuman va maktab xodimi qo'shnilarni ko'ra olmaydi — unga o'z doirasi (bo'sh doira: server o'zi aniqlaydi)
+  const ownOnly = user.level === "district" || user.level === "school";
+  const inDistrict = focus.level === "district" || focus.level === "school";
+  const valuesScope = ownOnly ? {} : inDistrict ? (parentRegion !== undefined ? { level: "region", id: parentRegion } : null) : focusScope;
   const districtVals = useAnalytics(areaLevel === "district" && valuesScope ? { metrics: [metric.id], dimensions: ["district"], from, to } : null, valuesScope ?? {}, reloadKey);
 
   const districtsById = useMemo(() => new Map((geo?.districts.features ?? []).map((f) => [f.properties.id, f.properties])), [geo]);

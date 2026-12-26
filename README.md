@@ -15,7 +15,7 @@ bir martalik kod kerak. Oyna sarlavhalari, klaviatura yoki ekran ma'lumotlari
 │ Guardian (LocalSystem/root, tarmoqsiz)          │            │  nginx :443                                          │
 │   watchdog · update · ACL himoya · Helper ishga │            │   ├─ /              admin panel (React, statik)      │
 │        ▲ IPC (pipe/socket, ACL bilan)           │  WSS       │   ├─ /api/...       ─┐                               │
-│ Collector (NT SERVICE\SchoolAgent / school-agent)├──────────►│   ├─ /ws/agent      ─┼─► school-server (Go, :8080)   │
+│ Collector (NT SERVICE\SchoolAgent / school-agent)├──────────►│   ├─ /ws/agent      ─┼─► school-server (Go, :5008)   │
 │   inventar · power · bufer (bbolt) · WebSocket  │  HTTPS     │   └─ /ws/dashboard  ─┘     │            │            │
 │        ▲ IPC                                    ├──────────►│                    PostgreSQL+Timescale   Redis       │
 │ Helper (foydalanuvchi sessiyasida)              │            │                    (tarix, statistika)   (jonli holat)│
@@ -49,7 +49,7 @@ Server paketlari:
 |---|---|
 | `ws` | `/ws/agent` (har ulanish: o'qish + yozish goroutine'lari, ulanishlar menejeri) va `/ws/dashboard` |
 | `ingest` | hodisalarni paket qilib yozish (`COPY`, 1 s yoki 5000 ta), `ack` faqat DB'ga yozilgandan keyin |
-| `presence` | online / offline / no_connection: Redis TTL kalitlari, heartbeat pipeline, sweeper |
+| `presence` | online / offline (o'chirilgan yoki uyquda) / no_connection (yoniq yoki o'chiqligi noma'lum): Redis TTL kalitlari, heartbeat pipeline, sweeper |
 | `commands` | buyruqlar navbati va Redis pub/sub (`commands:{device_id}`) |
 | `api` | REST API (`net/http` ServeMux) |
 | `store` | pgx pool, migratsiyalar; `store/queries/*.sql` dan sqlc generatsiya qilgan kod (`store/db`) |
@@ -80,6 +80,11 @@ internet bo'lmasa xarita fonsiz ishlaydi, qolgan hamma narsa ichki tarmoqda to'l
 | Xavflar | ogohlantirishlar ro'yxati xavf darajasi bilan (kritik / yuqori / o'rta / past — turidan qat'iy qoida bo'yicha), filtrlar (daraja, holat, toifa, hudud, qidiruv — URL'da), hududlar xaritasi, turlari, eng ko'p xavfli maktablar, tafsilot oynasi (oldingi / yangi komponent, versiya, sabab) va "hal qilindi", kunlik dinamika, CSV |
 | Loglar | barcha hodisalar (holat o'zgarishi, ogohlantirish, agent logi) bitta jurnalda: darajalar bo'yicha jami, vaqt gistogrammasi, filtrlar (daraja, tur, hudud, vaqt, qidiruv), tafsilot oynasi, "yana yuklash", CSV; jonli rejim — 15 soniyada va jonli xabarda |
 | Yangilanishlar | relizlar va bosqichma-bosqich tarqatish (faqat respublika) |
+| Foydalanuvchilar | o'z doirasidagi foydalanuvchilar: qo'shish (login, boshlang'ich parol — tasodifiy yaratish mumkin), rol va doira (viloyat → tuman → maktab zanjiri) berish, bloklash, parolni tiklash, o'chirish; filtrlar va oxirgi kirish vaqti (pastda) |
+| Rollar va ruxsatlar | rollar kartalari va ruxsatlar matritsasi (qatorlar — ruxsatlar, ustunlar — rollar): katakni bosib ruxsat berish yoki olish, qo'shimcha rol yaratish (boshqa roldan andoza bilan), o'chirish (pastda) |
+
+Menyu, sahifalar va tugmalar foydalanuvchi ruxsatlariga qarab ko'rinadi; ruxsati yo'q sahifaga kirilsa,
+foydalanuvchi o'zi ocha oladigan birinchi sahifaga yo'naltiriladi. Chap pastdagi ism — profil va parolni almashtirish.
 
 Global qidiruv: `Ctrl K`. Hamma jadvallarni CSV'ga yuklab olish mumkin (Excel o'zbekcha harflarni to'g'ri ochadi).
 
@@ -131,12 +136,23 @@ filtrlar saqlangan holda shu qiymatni tanlasangiz nechta kompyuter chiqishi. Tan
 `/org` sahifasi — "Hududlar" kabi pog'onama-pog'ona: viloyatlar → tumanlar → maktablar jadvali, qidiruv,
 qo'shish, tahrirlash va o'chirish.
 
-| Kim | Nima qila oladi |
+Kiritish oynasi (`web/src/pages/OrgForm.tsx`):
+
+- istalgan pog'onadan turib viloyat, tuman yoki maktab qo'shsa bo'ladi — viloyat va tuman shu oynada tanlanadi;
+- viloyat va tuman nomi rasmiy ro'yxatdan (`web/public/geo`) taklif qilinadi, kodi (tuman uchun SOATO) o'zi to'ladi;
+- maktab raqami yozilsa — to'liq nomi, tumanda hali yo'q raqamlar va kod (`1703209-77` yoki tumandagi mavjud
+  uslub, masalan `AND-012`) taklif qilinadi. Takliflar majburiy emas;
+- maktab joyi xaritada bosib yoki Google Maps / Yandex koordinatasini qo'yib belgilanadi;
+- "Saqlab, yana qo'shish" — oyna yopilmaydi, ketma-ket kiritish uchun.
+
+`org.manage` ruxsati kerak; nimani o'zgartira olishi foydalanuvchi darajasiga bog'liq:
+
+| Daraja | Nima qila oladi |
 |---|---|
-| Respublika admini | hammasi: viloyat, tuman, maktab; tumanni boshqa viloyatga ko'chirish |
-| Viloyat admini | o'z viloyatida tuman va maktab; maktabni viloyat ichida boshqa tumanga ko'chirish |
-| Tuman admini | o'z tumanida maktab |
-| Maktab admini | ko'rish (menyuda ko'rinmaydi) |
+| Respublika | hammasi: viloyat, tuman, maktab; tuman va maktabni boshqa viloyatga ko'chirish |
+| Viloyat | o'z viloyatida tuman va maktab; maktabni viloyat ichida boshqa tumanga ko'chirish |
+| Tuman | o'z tumanida maktab |
+| Maktab | tuzilmani o'zgartirmaydi (menyuda ko'rinmaydi) |
 
 - **O'chirish** faqat ichi bo'sh bo'lsa: tuman, maktab, kompyuter yoki foydalanuvchi bor bo'lsa server rad etadi
   (409) va nima xalaqit berayotganini aytadi — tasodifan ma'lumot yo'qolmaydi.
@@ -147,6 +163,57 @@ qo'shish, tahrirlash va o'chirish.
 - Har o'zgarish server jurnaliga yoziladi: `tuzilma o'zgardi user=... action=create|update|delete ...`.
 
 API: `GET /api/org/children?level=&id=`, `POST|PUT|DELETE /api/org/{regions|districts|schools}[/{id}]`.
+
+### Foydalanuvchilar, rollar va ruxsatlar
+
+Har bir foydalanuvchida ikki narsa bor:
+
+* **Daraja va doira** — QAYERNI ko'radi: respublika, yoki biriktirilgan viloyat / tuman / maktab. Doira barcha
+  so'rovlarda serverda qo'llanadi: kompyuterlar ro'yxati, kartochka, xarita nuqtalari, statistika, hodisalar,
+  ogohlantirishlar, foydalanuvchilar. Viloyat mas'uli boshqa viloyat kompyuterini ID bilan ochsa ham — 403.
+* **Rol** — NIMA qila oladi: ruxsatlar to'plami. Rolning darajasi bor va foydalanuvchiga faqat shu darajadagi
+  doira bilan beriladi (bazada `(role_id, role) → roles(id, level)` tashqi kaliti buni kafolatlaydi).
+
+Tizim rollari (migratsiya `00008` yaratadi; nomi va tavsifi o'zgartiriladi, darajasi o'zgarmaydi, o'chirilmaydi):
+
+| Rol | Daraja | Ruxsatlar |
+|---|---|---|
+| Tizim administratori | respublika | hammasi (18). Har doim hammasi — kodda majburlanadi, ruxsatlari qulflangan |
+| Respublika boshqaruvchisi | respublika | hammasi, **rollarni boshqarish** va **agent relizlarini boshqarish**dan tashqari (16) |
+| Viloyat mas'uli | viloyat | monitoring, tahlil, xarita, kompyuterlar (ko'rish, dasturlar, holat, buyruq, o'chirish kodi), xavflar va ularni hal qilish, loglar, tuzilma, maktab joylashuvi, foydalanuvchilar (15) |
+| Tuman mas'uli | tuman | viloyat mas'uli kabi, lekin **buyruq yuborish** va **agentni o'chirish kodi**siz (13) |
+| Maktab mas'uli | maktab | monitoring, tahlil, xarita, kompyuterlar (ko'rish, dasturlar, holatini belgilash), xavflar va ularni hal qilish, loglar (9) |
+
+Ruxsatlar (`internal/server/auth/permissions.go`): `dashboard.view`, `analytics.view`, `map.view`,
+`schools.location`, `org.manage`, `devices.view`, `devices.software`, `devices.edit`, `devices.command`,
+`devices.uninstall`, `alerts.view`, `alerts.resolve`, `events.view`, `users.view`, `users.manage`, `roles.manage`,
+`updates.view`, `updates.manage`. Ba'zilari boshqasini talab qiladi (masalan, buyruq yuborish — kompyuterlarni
+ko'rishni; xarita — monitoringni, chunki xarita yig'ma ko'rsatkichlar bilan bo'yaladi); `roles.manage`,
+`updates.*` faqat respublika darajasidagi rolga beriladi. Server rolni saqlashda buni tekshiradi, admin panel
+matritsasi bog'liqlarini avtomatik qo'shadi yoki olib tashlaydi.
+
+Eslatma: monitoring va tahlil ruxsatlari faqat **yig'ma** ma'lumot beradi (sonlar, foizlar, reytinglar). Alohida
+kompyuterlar ro'yxati va kartochkasi uchun `devices.view` kerak.
+
+Imtiyoz oshirishdan himoya (`internal/server/auth/policy.go`):
+
+* foydalanuvchi faqat o'z doirasidagi (o'zi va undan pastdagi) foydalanuvchilarni boshqaradi;
+* o'zida yo'q ruxsatli rolni bera olmaydi va bunday rolli foydalanuvchini tahrirlay olmaydi;
+* o'zini foydalanuvchilar bo'limi orqali tahrirlay olmaydi (o'z parolini profil orqali almashtiradi);
+* rollarni faqat respublika darajasida `roles.manage` bilan o'zgartirish mumkin; o'z rolini o'zgartirib bo'lmaydi;
+* administrator roli ruxsatlarini o'zgartirishga urinish rad etiladi (403), jim e'tiborsiz qoldirilmaydi.
+
+Sessiyalar: rol ruxsatlari o'zgarishi keyingi so'rovdayoq kuchga kiradi (ruxsatlar har so'rovda bazadan o'qiladi;
+jonli kanal har daqiqada qayta tekshiradi). Parol tiklanganda, almashtirilganda yoki foydalanuvchi bloklanganda
+uning barcha tokenlari darhol yaroqsiz bo'ladi (`users.token_version` ↔ JWT `ver`). Login katta-kichik harfni
+farqlamaydi. Parol: kamida 8 belgi, harf va raqam, login bilan bir xil emas.
+
+Yangilashda: migratsiya `00008` mavjud foydalanuvchilarni darajasidagi tizim roliga o'tkazadi (respublika
+foydalanuvchisi — "Tizim administratori"). Seed yaratadigan `admin` ham shu rolda.
+
+API: `GET /api/users`, `POST /api/users`, `PUT /api/users/{id}`, `PUT /api/users/{id}/password`,
+`DELETE /api/users/{id}`, `GET /api/permissions`, `GET|POST /api/roles`, `PUT|DELETE /api/roles/{id}`,
+`PUT /api/auth/password` (o'z paroli: `current_password`, `new_password`; javobda yangi token).
 
 ### Real maktablar ro'yxati
 
@@ -210,7 +277,7 @@ cd /opt/agent-school-pc && ./deploy/update.sh      # build + o'rnatish + restart
 
 | Komponent | Qanday ishlaydi |
 |---|---|
-| school-server | systemd: `deploy/school-server.service`, 127.0.0.1:8080. Har ishga tushishda migratsiyalar avtomatik |
+| school-server | systemd: `deploy/school-server.service`, 127.0.0.1:5008. Har ishga tushishda migratsiyalar avtomatik |
 | PostgreSQL 16 + TimescaleDB | apt (`timescaledb-2-postgresql-16`) |
 | Redis | apt (`redis-server`) |
 | nginx | `deploy/nginx.conf`: bitta domen, 443-port, certbot bilan HTTPS |
@@ -246,8 +313,9 @@ SCHOOL_JWT_SECRET=$(openssl rand -hex 32) SCHOOL_ENROLL_TOKEN=$(openssl rand -he
 SCHOOL_DATABASE_URL=postgres://... SCHOOL_COMMAND_KEY_FILE=./command.key \
 go run ./cmd/server serve      # config fayli bo'lmasa, standart qiymatlar + environment
 
-# Admin panel (Vite dev server, /api va /ws ni :8080 ga proxy qiladi)
+# Admin panel (Vite dev server, /api va /ws ni :5008 ga proxy qiladi)
 cd web && npm ci && npm run dev
+npm test                            # panel unit testlari (web/tests; qo'shimcha kutubxona kerak emas)
 ```
 
 SQL so'rovlarini o'zgartirgandan keyin Go kodini qayta generatsiya qiling (`store/db` qo'lda tahrirlanmaydi):
@@ -289,7 +357,7 @@ go run ./cmd/agent inventory                                 # bu kompyuter hard
 | Buyruqlarni imzolash kaliti (`command.key`) | `school-server keygen`. Faqat serverda (`/etc/school-server/`), shifrlangan zaxira nusxasi bilan |
 | Update imzolash kaliti (`release.key`) | `go run ./cmd/signtool keygen`. Faqat build kompyuterida / CI secret'ida, serverda **emas** |
 | Windows installer | `build.ps1 -Version … -Installer -ApiUrl … -EnrollToken …` (ichida Inno Setup) |
-| Ommaviy o'rnatish | `SchoolAgentSetup.exe /VERYSILENT /SCHOOLID=1205` (GPO / SCCM orqali) |
+| Ommaviy o'rnatish | `SchoolAgentSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /SCHOOLID=1205` (GPO / SCCM orqali) |
 | Linux | `sudo SCHOOL_AGENT_SERVER=… SCHOOL_AGENT_ENROLL_TOKEN=… SCHOOL_AGENT_SCHOOL_ID=… apt install ./school-agent.deb` |
 | macOS | `/Library/Application Support/SchoolAgent/enroll.env` faylini MDM orqali joylab, keyin `.pkg` o'rnatiladi |
 | Yangi versiya | `agent-vX.Y.Z` tag qo'yiladi. CI build qiladi, imzolaydi va relizni 0% bilan ro'yxatga oladi. Foiz admin panelning "Yangilanishlar" bo'limida oshiriladi |
@@ -307,14 +375,24 @@ go run ./cmd/agent inventory                                 # bu kompyuter hard
 
 **Tekshirilgan:**
 * `go build`, `go vet` (agent: Windows/Linux/macOS × amd64/arm64; server).
-* Unit testlar: protokol, bufer, imzolar, inventar, power, usage, update, config, auth, rollout, timeline.
+* Unit testlar: protokol, bufer, imzolar, inventar, power, usage, config, auth, rollout, timeline;
+  yangilanish (soxta yoki almashtirilgan fayl rad etiladi, ishlamagan versiyadan rollback), server buyruqlari
+  (imzo, boshqa kompyuter, muddat, takror), Guardian buyruqlari, o'chirish kodi.
 * E2E testlar haqiqiy PostgreSQL + TimescaleDB va Redis bilan: haqiqiy agent WebSocket klienti
   ulanadi, hodisalar yoziladi va `ack` qilinadi, dublikatlar tashlanadi, imzolangan buyruq yetkaziladi,
-  to'g'ri o'chirish → `offline`, kutilmagan uzilish → `no_connection`, ikkinchi ulanish eskisini yopadi,
-  update manifesti, bir martalik uninstall kodi, ruxsatlar. Race detector bilan ham o'tadi.
+  to'g'ri o'chirish va uyqu → `offline` (sababi bilan), kutilmagan uzilish → `no_connection`, ikkinchi ulanish eskisini yopadi,
+  update manifesti, bir martalik uninstall kodi, tashqi qurilmalar tarixi, dastur ikonkalari, ruxsatlar.
+  Race detector bilan ham o'tadi.
+* Rollar va ruxsatlar (`TestRBAC`): har bir daraja faqat o'z doirasini ko'radi (ro'yxat, kartochka, xarita,
+  statistika — begona doira 403), ruxsatsiz amal 403, imtiyoz oshirish va doiradan tashqari boshqarish rad
+  etiladi, ruxsat olinsa ochiq sessiyada darhol kuchga kiradi, parol tiklash / bloklash / o'z parolini
+  almashtirish eski tokenlarni yopadi.
 * Migratsiyalar haqiqiy TimescaleDB'da (hypertable'lar, continuous aggregate'lar).
 * Binary: `keygen`, `migrate`, `seed`, `serve`, login, health, zaif sozlamalarni rad etish.
-* Admin panel: typecheck va build.
+* Admin panel: typecheck, build va unit testlar (`npm test`); hamma sahifa brauzerda respublika, viloyat va
+  tuman foydalanuvchisi bilan ochilgan.
+* Installer: Inno Setup kompilyatsiyasi, oynalar (yorug' va qorong'i), jim o'rnatishning chiqish kodlari —
+  administrator huquqisiz sinov nusxasida.
 
 **Tekshirilmagan (muhit yo'q edi):**
 * Haqiqiy serverdagi nginx va systemd fayllari, certbot (`docs/deploy-debian.md` bo'yicha birinchi
@@ -322,7 +400,8 @@ go run ./cmd/agent inventory                                 # bu kompyuter hard
 * Brauzer orqali `/ws/dashboard` (nginx ortida).
 * Down migratsiyalar.
 * Ko'p ming ulanish bilan yuklama testi.
-* Inno Setup kompilyatsiyasi, Windows xizmati sifatida haqiqiy o'rnatish (SCM, DACL, recovery).
+* Windows xizmati sifatida haqiqiy o'rnatish (SCM, DACL, recovery).
+* Haqiqiy noutbukda Fast Startup va uyqu xabari serverga yetib borishi (Modern Standby noutbuklarda alohida).
 * Linux paketlari, macOS pkg/notarizatsiya, CI workflow.
 
 Pilot maktabda sinashdan oldin bularni alohida tekshiring.

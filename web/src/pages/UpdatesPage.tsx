@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, qs } from "../api/client";
 import type { AgentVersions, Release } from "../api/types";
+import { useCan } from "../auth/AuthContext";
 import { Card } from "../components/Card";
 import { usePageMeta } from "../components/PageMeta";
 import { useApi } from "../hooks/useApi";
@@ -22,11 +23,16 @@ export function UpdatesPage() {
   const [range] = useRange("30d");
   const versions = useApi<AgentVersions>(`/api/stats/agent-versions${qs(rangeQuery(range))}`);
   const [editing, setEditing] = useState<number | null>(null);
+  // Ko'rish — updates.view; tarqatishni sozlash — updates.manage (server ham tekshiradi)
+  const canManage = useCan()("updates.manage");
 
   return (
     <>
       <div className="page-head">
-        <p>Yangi agent versiyasini avval kichik ulushga (1% → 10% → 50% → 100%) tarqating; muammo chiqsa — to'xtating.</p>
+        <p>
+          Yangi agent versiyasini avval kichik ulushga (1% → 10% → 50% → 100%) tarqating; muammo chiqsa — to'xtating.
+          {!canManage && " Sizda faqat ko'rish huquqi bor."}
+        </p>
       </div>
 
       <Card title="Relizlar" loading={releases.loading} error={releases.error} empty={!releases.data?.length}>
@@ -41,7 +47,7 @@ export function UpdatesPage() {
                 <th className="num">O'rnatilgan</th>
                 <th className="num">Hajmi</th>
                 <th>Qo'shilgan</th>
-                <th />
+                {canManage && <th />}
               </tr>
             </thead>
             <tbody>
@@ -51,24 +57,24 @@ export function UpdatesPage() {
                   <td>{r.platform}</td>
                   <td className="num">{r.is_paused ? <strong>To'xtatilgan</strong> : `${r.rollout_percent}%`}</td>
                   <td className="muted small">
-                    {r.region_ids.length || r.district_ids.length
-                      ? `${r.region_ids.length} viloyat, ${r.district_ids.length} tuman`
-                      : "Hamma hudud"}
+                    {r.region_ids.length || r.district_ids.length ? `${r.region_ids.length} viloyat, ${r.district_ids.length} tuman` : "Hamma hudud"}
                   </td>
                   <td className="num">{fmtNumber(r.installed_devices)}</td>
                   <td className="num">{fmtBytes(r.size_bytes)}</td>
                   <td className="muted">{fmtDateTime(r.created_at)}</td>
-                  <td>
-                    <button className="btn-ghost" onClick={() => setEditing(editing === r.id ? null : r.id)}>
-                      {editing === r.id ? "Yopish" : "Sozlash"}
-                    </button>
-                  </td>
+                  {canManage && (
+                    <td>
+                      <button className="btn-ghost" onClick={() => setEditing(editing === r.id ? null : r.id)}>
+                        {editing === r.id ? "Yopish" : "Sozlash"}
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {editing !== null && releases.data && (
+        {canManage && editing !== null && releases.data && (
           <RolloutForm
             key={editing}
             release={releases.data.find((r) => r.id === editing)!}

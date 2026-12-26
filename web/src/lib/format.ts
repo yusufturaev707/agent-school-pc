@@ -23,9 +23,12 @@ export const fmtDayShort = (iso: string) => dayShortFmt.format(new Date(iso));
 
 /** 9000 -> "2 soat 30 daq", 45 -> "45 son" */
 export function fmtDuration(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)} son`;
-  const h = Math.floor(seconds / 3600);
-  const m = Math.round((seconds % 3600) / 60);
+  const sec = Math.round(seconds);
+  if (sec < 60) return `${sec} son`;
+  // Avval daqiqagacha yaxlitlaymiz: aks holda 7199 soniya "1 soat 60 daq" bo'lib chiqadi
+  const min = Math.round(sec / 60);
+  const h = Math.floor(min / 60);
+  const m = min % 60;
   if (h === 0) return `${m} daq`;
   if (h >= 100) return `${fmtNumber(Math.round(seconds / 3600))} soat`; // katta qiymatda daqiqa ahamiyatsiz
   if (m === 0) return `${fmtNumber(h)} soat`;

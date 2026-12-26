@@ -3,7 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAnalytics } from "../api/analytics";
 import { qs } from "../api/client";
 import type { EventItem, Facet, Level, NodeInfo, Overview, SchoolStats, Summary } from "../api/types";
-import { useUser } from "../auth/AuthContext";
+import { useCan, useUser } from "../auth/AuthContext";
+import { AppVendorIcon } from "../components/AppIcon";
 import { Card } from "../components/Card";
 import { BarList } from "../components/charts/BarList";
 import { Donut } from "../components/charts/Donut";
@@ -17,6 +18,7 @@ import { Kpi, Segmented } from "../components/ui";
 import { useApi, useRefresh } from "../hooks/useApi";
 import { useReloadOnLive } from "../hooks/LiveStatus";
 import { useRange } from "../hooks/useRange";
+import { appVendor } from "../lib/brands";
 import { downloadCsv } from "../lib/csv";
 import { describeEvent } from "../lib/events";
 import { fmtAgo, fmtDateTime, fmtDuration, fmtNumber, fmtPercent, fmtTime, fmtUnit, isoDay } from "../lib/format";
@@ -54,6 +56,7 @@ const UNSUPPORTED_OS = /^Windows (XP|Vista|7|8(\.1)?)$/;
  */
 export function OverviewPage() {
   const user = useUser();
+  const allowed = useCan();
   const navigate = useNavigate();
   const [range, setRange] = useRange("7d");
   const from = isoDay(range.from);
@@ -79,7 +82,8 @@ export function OverviewPage() {
   const overview = useApi<Overview>(`/api/stats/overview${qs({ _: liveNonce })}`);
   const [schoolFilter, setSchoolFilter] = useState<"all" | "problem" | "offline">("problem");
   const schools = useApi<SchoolStats>(`/api/stats/schools${qs({ filter: schoolFilter, limit: 10, _: liveNonce })}`);
-  const events = useApi<{ items: EventItem[] }>(`/api/events${qs({ limit: 12, _: liveNonce })}`);
+  const canEvents = allowed("events.view");
+  const events = useApi<{ items: EventItem[] }>(canEvents ? `/api/events${qs({ limit: 12, _: liveNonce })}` : null);
   const facets = useApi<{ facets: Facet[] }>(`/api/devices/facets${qs({ _: chartNonce })}`);
 
   const hourlyToday = useAnalytics({ metrics: ["active_devices"], dimensions: ["hour_of_day"], from: today, to: today }, {}, liveNonce);
@@ -88,8 +92,12 @@ export function OverviewPage() {
   const apps = useAnalytics({ metrics: ["app_hours", "app_devices"], dimensions: ["app"], from, to, limit: 8 }, {}, chartNonce);
   const os = useAnalytics({ metrics: ["devices"], dimensions: ["os_name"] }, {}, chartNonce);
   const health = useAnalytics({ metrics: ["broken", "open_alerts", "agent_errors", "unclean_shutdowns", "disconnects"], from, to }, {}, liveNonce);
-  const hwChanges = useAnalytics({ metrics: ["alerts", "alert_devices"], dimensions: ["alert_kind"], filters: { alert_category: ["hardware"] }, from, to }, {}, chartNonce);
-  const regions = useAnalytics(user.role === "republic" ? { metrics: ["online_pct", "devices", "online"], dimensions: ["region"] } : null, {}, liveNonce);
+  const hwChanges = useAnalytics(
+    { metrics: ["alerts", "alert_devices"], dimensions: ["alert_kind"], filters: { alert_category: ["hardware"] }, from, to },
+    {},
+    chartNonce,
+  );
+  const regions = useAnalytics(user.level === "republic" ? { metrics: ["online_pct", "devices", "online"], dimensions: ["region"] } : null, {}, liveNonce);
 
   const scopeName = node.data?.name ?? "…";
   usePageMeta({
@@ -112,7 +120,10 @@ export function OverviewPage() {
 
   // Uskuna holati — Kompyuterlar sahifasi fasetlaridan (bitta so'rov)
   const facet = (id: string) => facets.data?.facets.find((f) => f.id === id);
-  const sum = (id: string, pred: (key: string) => boolean) => facet(id)?.values.filter((v) => pred(v.key)).reduce((a, v) => a + v.count, 0) ?? 0;
+  const sum = (id: string, pred: (key: string) => boolean) =>
+    facet(id)
+      ?.values.filter((v) => pred(v.key))
+      .reduce((a, v) => a + v.count, 0) ?? 0;
   const hwTotal = sum("status", () => true);
   const lowRam = sum("ram_size", (k) => Number(k) > 0 && Number(k) <= 4);
   const outdatedCpu = sum("cpu_gen", isOutdatedGen);
@@ -130,8 +141,18 @@ export function OverviewPage() {
     const items = schools.data?.items ?? [];
     downloadCsv(
       "maktablar-holati.csv",
-      ["Maktab", "Tuman", "Hudud", "Kompyuterlar", "Onlayn", "Yoniq, aloqa yo'q", "O'chiq", "Onlayn ulushi (%)", "Oxirgi signal"],
-      items.map((s) => [s.name, s.district_name, s.region_name, s.total, s.online, s.no_connection, s.offline, Math.round((s.online / s.total) * 1000) / 10, fmtDateTime(s.last_seen_at)]),
+      ["Maktab", "Tuman", "Hudud", "Kompyuterlar", "Onlayn", "Aloqa yo'q", "O'chiq", "Onlayn ulushi (%)", "Oxirgi signal"],
+      items.map((s) => [
+        s.name,
+        s.district_name,
+        s.region_name,
+        s.total,
+        s.online,
+        s.no_connection,
+        s.offline,
+        Math.round((s.online / s.total) * 1000) / 10,
+        fmtDateTime(s.last_seen_at),
+      ]),
     );
   };
 
@@ -140,7 +161,8 @@ export function OverviewPage() {
       {/* ---------------- 1. Sarlavha ---------------- */}
       <div className="page-head">
         <p>
-          <b>{scopeName}</b> bo'yicha jonli holat{ov ? `: ${fmtTime(ov.generated_at)} holatiga` : ""}. Davr tanlovi faollik, dasturlar va ogohlantirishlarga ta'sir qiladi.
+          <b>{scopeName}</b> bo'yicha jonli holat{ov ? `: ${fmtTime(ov.generated_at)} holatiga` : ""}. Davr tanlovi faollik, dasturlar va ogohlantirishlarga
+          ta'sir qiladi.
         </p>
         <div className="row row--wrap" style={{ gap: 8 }}>
           <Segmented value={range.key} options={PERIODS} onChange={setRange} label="Davr" />
@@ -161,14 +183,19 @@ export function OverviewPage() {
             <small> / {t ? fmtNumber(t.total) : "—"}</small>
           </div>
           <div className="hero__sub">
-            {t ? `${fmtPercent(t.percent.online)} kompyuter serverga ulangan` : summary.error ?? "Yuklanmoqda…"}
+            {t ? `${fmtPercent(t.percent.online)} kompyuter serverga ulangan` : (summary.error ?? "Yuklanmoqda…")}
             {ov && <span className="hero__hint"> · oxirgi {ov.alive_ttl_seconds} soniyada signal yuborganlar</span>}
           </div>
           {t && (
             <>
               <div className="hero__split" role="img" aria-label={`Onlayn ${t.online}, aloqa yo'q ${t.no_connection}, o'chiq ${t.offline}`}>
                 {(["online", "no_connection", "offline"] as const).map((s) =>
-                  t[s] > 0 ? <span key={s} style={{ flexGrow: t[s], background: s === "online" ? "#7cf29a" : s === "no_connection" ? "#ffc25c" : "rgba(255,255,255,.38)" }} /> : null,
+                  t[s] > 0 ? (
+                    <span
+                      key={s}
+                      style={{ flexGrow: t[s], background: s === "online" ? "#7cf29a" : s === "no_connection" ? "#ffc25c" : "rgba(255,255,255,.38)" }}
+                    />
+                  ) : null,
                 )}
               </div>
               <div className="hero__legend">
@@ -176,7 +203,7 @@ export function OverviewPage() {
                   <i style={{ background: "#7cf29a" }} /> Onlayn {fmtNumber(t.online)}
                 </span>
                 <span>
-                  <i style={{ background: "#ffc25c" }} /> Yoniq, aloqa yo'q {fmtNumber(t.no_connection)}
+                  <i style={{ background: "#ffc25c" }} /> Aloqa yo'q {fmtNumber(t.no_connection)}
                 </span>
                 <span>
                   <i style={{ background: "rgba(255,255,255,.38)" }} /> O'chiq {fmtNumber(t.offline)}
@@ -191,7 +218,11 @@ export function OverviewPage() {
               <Ic name="school" size="xs" /> Maktablar qamrovi
             </span>
             <b>{ov ? `${fmtNumber(ov.coverage.schools_covered)} / ${fmtNumber(ov.coverage.schools)}` : "—"}</b>
-            <small>{ov ? `${fmtNumber(ov.coverage.regions_covered)} hudud · ${fmtNumber(ov.coverage.districts_covered)} / ${fmtNumber(ov.coverage.districts)} tuman` : "agent o'rnatilgan maktablar"}</small>
+            <small>
+              {ov
+                ? `${fmtNumber(ov.coverage.regions_covered)} hudud · ${fmtNumber(ov.coverage.districts_covered)} / ${fmtNumber(ov.coverage.districts)} tuman`
+                : "agent o'rnatilgan maktablar"}
+            </small>
           </div>
           <div className="hero__mini">
             <span>
@@ -212,10 +243,37 @@ export function OverviewPage() {
 
       {/* ---------------- 3. KPI ---------------- */}
       <div className="kpis">
-        <Kpi icon="monitor" label="Jami kompyuterlar" value={t ? fmtNumber(t.total) : "—"} note={t ? `${fmtNumber(t.broken)} tasi nosoz deb belgilangan` : undefined} loading={summary.loading && !t} />
-        <Kpi icon="trend" tone="success" label="Davrda yoqilgan" value={t ? fmtPercent(t.percent.active) : "—"} note={t ? `${fmtNumber(t.inactive)} tasi umuman yoqilmagan` : undefined} loading={summary.loading && !t} />
-        <Kpi icon="alert" tone="error" label="Hal qilinmagan ogohlantirish" value={hv[1] != null ? fmtNumber(hv[1]) : "—"} note={<Link to="/alerts">Ogohlantirishlarni ko'rish →</Link>} loading={health.loading && !health.data} />
-        <Kpi icon="power" tone="warning" label="Kutilmagan o'chishlar" value={hv[3] != null ? fmtNumber(hv[3]) : "—"} note="tok o'chishi yoki qotib qolish" loading={health.loading && !health.data} />
+        <Kpi
+          icon="monitor"
+          label="Jami kompyuterlar"
+          value={t ? fmtNumber(t.total) : "—"}
+          note={t ? `${fmtNumber(t.broken)} tasi nosoz deb belgilangan` : undefined}
+          loading={summary.loading && !t}
+        />
+        <Kpi
+          icon="trend"
+          tone="success"
+          label="Davrda yoqilgan"
+          value={t ? fmtPercent(t.percent.active) : "—"}
+          note={t ? `${fmtNumber(t.inactive)} tasi umuman yoqilmagan` : undefined}
+          loading={summary.loading && !t}
+        />
+        <Kpi
+          icon="alert"
+          tone="error"
+          label="Hal qilinmagan ogohlantirish"
+          value={hv[1] != null ? fmtNumber(hv[1]) : "—"}
+          note={allowed("alerts.view") ? <Link to="/alerts">Ogohlantirishlarni ko'rish →</Link> : undefined}
+          loading={health.loading && !health.data}
+        />
+        <Kpi
+          icon="power"
+          tone="warning"
+          label="Kutilmagan o'chishlar"
+          value={hv[3] != null ? fmtNumber(hv[3]) : "—"}
+          note="tok o'chishi yoki qotib qolish"
+          loading={health.loading && !health.data}
+        />
       </div>
 
       {/* ---------------- 4. Faollik + tizim salomatligi ---------------- */}
@@ -248,7 +306,11 @@ export function OverviewPage() {
             }
           >
             <LineChart
-              x={hours.map((h) => ({ key: String(h), label: `${String(h).padStart(2, "0")}`, title: `${String(h).padStart(2, "0")}:00 – ${String(h).padStart(2, "0")}:59` }))}
+              x={hours.map((h) => ({
+                key: String(h),
+                label: `${String(h).padStart(2, "0")}`,
+                title: `${String(h).padStart(2, "0")}:00 – ${String(h).padStart(2, "0")}:59`,
+              }))}
               series={[
                 { key: "today", label: "Bugun", color: SERIES[0], values: hours.map((h) => (h <= nowHour ? (tMap.get(h) ?? 0) : null)) },
                 { key: "yesterday", label: "Kecha", color: "var(--series-other)", values: hours.map((h) => yMap.get(h) ?? 0), dashed: true },
@@ -265,15 +327,26 @@ export function OverviewPage() {
           </Card>
         </div>
         <div className="grow-1">
-          <SystemHealth overview={ov} loading={overview.loading && !ov} error={overview.error} values={hv} canUpdate={user.role === "republic"} />
+          <SystemHealth
+            overview={ov}
+            loading={overview.loading && !ov}
+            error={overview.error}
+            values={hv}
+            canUpdate={allowed("updates.view") && user.level === "republic"}
+          />
         </div>
       </div>
 
       {/* ---------------- 5. Hududlar ---------------- */}
-      {user.role === "republic" && (
+      {user.level === "republic" && (
         <div className="flex-wrap">
           <div className="grow-2">
-            <Card title="Hududlar xaritasi" subtitle="Onlayn kompyuterlar ulushi — hududni bosing" loading={regions.loading && !regions.data} error={regions.error}>
+            <Card
+              title="Hududlar xaritasi"
+              subtitle="Onlayn kompyuterlar ulushi — hududni bosing"
+              loading={regions.loading && !regions.data}
+              error={regions.error}
+            >
               <RegionMap
                 data={(regions.data?.rows ?? []).map((r) => ({
                   code: r.dims[0].meta ?? "",
@@ -288,18 +361,25 @@ export function OverviewPage() {
             </Card>
           </div>
           <div className="grow-1">
-            <ChildrenRanking summary={summary.data} loading={summary.loading && !summary.data} onOpen={(lvl, id) => navigate(`/explore${qs({ level: lvl, id })}`)} />
+            <ChildrenRanking
+              summary={summary.data}
+              loading={summary.loading && !summary.data}
+              onOpen={(lvl, id) => navigate(`/explore${qs({ level: lvl, id })}`)}
+            />
           </div>
         </div>
       )}
 
       {/* Viloyat / tuman foydalanuvchisi: xarita o'rniga bola tugunlar reytingi */}
-      {user.role !== "republic" && summary.data?.child_level && (
-        <ChildrenRanking summary={summary.data} loading={summary.loading && !summary.data} onOpen={(lvl, id) => navigate(`/explore${qs({ level: lvl, id })}`)} />
+      {user.level !== "republic" && summary.data?.child_level && (
+        <ChildrenRanking
+          summary={summary.data}
+          loading={summary.loading && !summary.data}
+          onOpen={(lvl, id) => navigate(`/explore${qs({ level: lvl, id })}`)}
+        />
       )}
 
       <div className="grid-2">
-
         {/* ---------------- 6. Dasturlar ---------------- */}
         <Card
           title="Eng ko'p ishlatilgan dasturlar"
@@ -314,7 +394,16 @@ export function OverviewPage() {
           }
         >
           <BarList
-            items={(apps.data?.rows ?? []).map((r) => ({ key: r.dims[0].key, label: r.dims[0].label, value: r.values[0] ?? 0, extra: `${fmtNumber(r.values[1] ?? 0)} ta kompyuterda` }))}
+            items={(apps.data?.rows ?? []).map((r) => {
+              const vendor = appVendor(r.dims[0].label);
+              return {
+                key: r.dims[0].key,
+                label: r.dims[0].label,
+                icon: <AppVendorIcon name={r.dims[0].label} />,
+                value: r.values[0] ?? 0,
+                extra: `${vendor ? `${vendor.title} · ` : ""}${fmtNumber(r.values[1] ?? 0)} ta kompyuterda`,
+              };
+            })}
             format={(v) => fmtUnit(v, "hours")}
           />
         </Card>
@@ -346,13 +435,25 @@ export function OverviewPage() {
         </Card>
 
         {/* ---------------- 8. Uskuna holati ---------------- */}
-        <Card title="Qurilmalar holati" subtitle="Uskuna profili · bosing — shu kompyuterlar ro'yxati" loading={facets.loading && !facets.data} error={facets.error} empty={facets.data !== undefined && hwTotal === 0}>
+        <Card
+          title="Qurilmalar holati"
+          subtitle="Uskuna profili · bosing — shu kompyuterlar ro'yxati"
+          loading={facets.loading && !facets.data}
+          error={facets.error}
+          empty={facets.data !== undefined && hwTotal === 0}
+        >
           {ramKnown === 0 && facets.data ? (
             <p className="muted small">Ma'lumot hali mavjud emas — agentlar uskuna inventarini yubormagan.</p>
           ) : (
             <div className="tiles tiles--2">
               <HwTile label="RAM 4 GB va kam" value={lowRam} of={hwTotal} to={`/devices${qsList("ram_size", ramKeys)}`} />
-              <HwTile label="Eskirgan protsessor" value={outdatedCpu} of={hwTotal} to={`/devices${qsList("cpu_gen", genKeys)}`} title="Windows 11 talabiga mos kelmaydi: Intel Core ≤7-avlod, AMD Ryzen 1000 va undan eski" />
+              <HwTile
+                label="Eskirgan protsessor"
+                value={outdatedCpu}
+                of={hwTotal}
+                to={`/devices${qsList("cpu_gen", genKeys)}`}
+                title="Windows 11 talabiga mos kelmaydi: Intel Core ≤7-avlod, AMD Ryzen 1000 va undan eski"
+              />
               <HwTile label="HDD disk" value={hdd} of={hwTotal} to="/devices?disk_type=HDD" title="SSD'ga almashtirish kompyuterni sezilarli tezlashtiradi" />
               <HwTile label="Kamerasiz" value={noCamera} of={hwTotal} to="/devices?camera=no" title="Kamerani tekshirgan agentlar bo'yicha" />
             </div>
@@ -373,7 +474,12 @@ export function OverviewPage() {
           }
         >
           <BarList
-            items={(hwChanges.data?.rows ?? []).map((r) => ({ key: r.dims[0].key, label: ALERT_LABEL[r.dims[0].key] ?? r.dims[0].label, value: r.values[0] ?? 0, extra: `${fmtNumber(r.values[1] ?? 0)} ta kompyuterda` }))}
+            items={(hwChanges.data?.rows ?? []).map((r) => ({
+              key: r.dims[0].key,
+              label: ALERT_LABEL[r.dims[0].key] ?? r.dims[0].label,
+              value: r.values[0] ?? 0,
+              extra: `${fmtNumber(r.values[1] ?? 0)} ta kompyuterda`,
+            }))}
             format={(v) => `${fmtNumber(v)} ta`}
           />
         </Card>
@@ -397,7 +503,12 @@ export function OverviewPage() {
                       ["offline", "Oflayn"],
                     ] as const
                   ).map(([k, label]) => (
-                    <button key={k} className={schoolFilter === k ? "chip is-selected" : "chip"} aria-pressed={schoolFilter === k} onClick={() => setSchoolFilter(k)}>
+                    <button
+                      key={k}
+                      className={schoolFilter === k ? "chip is-selected" : "chip"}
+                      aria-pressed={schoolFilter === k}
+                      onClick={() => setSchoolFilter(k)}
+                    >
                       {label} {schools.data && <span className="muted">{fmtNumber(schools.data.counts[k])}</span>}
                     </button>
                   ))}
@@ -456,43 +567,45 @@ export function OverviewPage() {
             </div>
           </Card>
         </div>
-        <div className="grow-1">
-          <Card
-            title="Jonli hodisalar"
-            subtitle="Holat o'zgarishlari, ogohlantirishlar va agent xatolari"
-            loading={events.loading && !events.data}
-            error={events.error}
-            empty={events.data?.items.length === 0}
-            actions={
-              <Link className="text-btn" to="/logs">
-                Loglar
-              </Link>
-            }
-          >
-            <ul className="evfeed">
-              {events.data?.items.map((e, i) => {
-                const d = describeEvent(e);
-                return (
-                  <li key={`${e.time}-${e.device_id}-${i}`} className={`evfeed__item lvl-${e.level}`}>
-                    <span className="evfeed__ic">
-                      <Ic name={d.icon} size="xs" />
-                    </span>
-                    <span className="evfeed__body">
-                      <b>{d.title}</b>
-                      <small>
-                        <Link to={`/devices/${e.device_id}`}>{e.hostname}</Link> · {e.school_name}
-                        {d.detail && ` · ${d.detail}`}
-                      </small>
-                    </span>
-                    <time className="evfeed__time" dateTime={e.time} title={fmtDateTime(e.time)}>
-                      {fmtTime(e.time)}
-                    </time>
-                  </li>
-                );
-              })}
-            </ul>
-          </Card>
-        </div>
+        {canEvents && (
+          <div className="grow-1">
+            <Card
+              title="Jonli hodisalar"
+              subtitle="Holat o'zgarishlari, ogohlantirishlar va agent xatolari"
+              loading={events.loading && !events.data}
+              error={events.error}
+              empty={events.data?.items.length === 0}
+              actions={
+                <Link className="text-btn" to="/logs">
+                  Loglar
+                </Link>
+              }
+            >
+              <ul className="evfeed">
+                {events.data?.items.map((e, i) => {
+                  const d = describeEvent(e);
+                  return (
+                    <li key={`${e.time}-${e.device_id}-${i}`} className={`evfeed__item lvl-${e.level}`}>
+                      <span className="evfeed__ic">
+                        <Ic name={d.icon} size="xs" />
+                      </span>
+                      <span className="evfeed__body">
+                        <b>{d.title}</b>
+                        <small>
+                          <Link to={`/devices/${e.device_id}`}>{e.hostname}</Link> · {e.school_name}
+                          {d.detail && ` · ${d.detail}`}
+                        </small>
+                      </span>
+                      <time className="evfeed__time" dateTime={e.time} title={fmtDateTime(e.time)}>
+                        {fmtTime(e.time)}
+                      </time>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          </div>
+        )}
       </div>
     </>
   );
@@ -529,7 +642,19 @@ function HwTile({ label, value, of, to, title }: { label: string; value: number;
 }
 
 /** Tizim salomatligi: agentlarning eng yangi versiyadagi ulushi va xatolar. */
-function SystemHealth({ overview: ov, loading, error, values: hv, canUpdate }: { overview?: Overview; loading: boolean; error: string | null; values: (number | null)[]; canUpdate: boolean }) {
+function SystemHealth({
+  overview: ov,
+  loading,
+  error,
+  values: hv,
+  canUpdate,
+}: {
+  overview?: Overview;
+  loading: boolean;
+  error: string | null;
+  values: (number | null)[];
+  canUpdate: boolean;
+}) {
   const a = ov?.agents;
   const pct = a && a.total && a.latest ? (a.on_latest / a.total) * 100 : null;
   return (
@@ -609,7 +734,11 @@ function ChildrenRanking({ summary, loading, onOpen }: { summary?: Summary; load
       <ol className="rank">
         {rows.slice(0, 14).map((c, i) => (
           <li key={c.id}>
-            <button className="rank__row" onClick={() => lvl && onOpen(lvl, c.id)} title={`${fmtNumber(c.online)} / ${fmtNumber(c.total)} onlayn · ${STATUS_META.no_connection.label}: ${fmtNumber(c.no_connection)}`}>
+            <button
+              className="rank__row"
+              onClick={() => lvl && onOpen(lvl, c.id)}
+              title={`${fmtNumber(c.online)} / ${fmtNumber(c.total)} onlayn · ${STATUS_META.no_connection.label}: ${fmtNumber(c.no_connection)}`}
+            >
               <span className="rank__n">{i + 1}</span>
               <span className="rank__name">{c.name}</span>
               <span className="rank__bar">

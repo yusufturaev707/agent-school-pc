@@ -7,6 +7,7 @@ import { useLiveStatus } from "../hooks/LiveStatus";
 import { fmtAgo, fmtNumber } from "../lib/format";
 import { DISK_TYPE_LABEL, GPU_TYPE_LABEL, fmtDiskGb } from "../lib/hardware";
 import { OS_LABEL } from "../lib/labels";
+import { netMatch, type NetMatch } from "../lib/network";
 import { Ic } from "./Icon";
 import { ConditionBadge, StatusBadge } from "./Status";
 
@@ -14,7 +15,7 @@ import { ConditionBadge, StatusBadge } from "./Status";
 export type DeviceFilter = Record<string, string | number | null | undefined | readonly string[]>;
 
 /** Server saralash kalitlari (GET /api/devices?sort=) */
-export type DeviceSort = "" | "hostname" | "school" | "last_seen" | "cpu" | "ram" | "disk";
+export type DeviceSort = "" | "hostname" | "school" | "last_seen" | "ip" | "cpu" | "ram" | "disk";
 
 const PAGE_SIZE = 50;
 
@@ -65,7 +66,8 @@ export function DeviceTable({
       </th>
     );
   };
-  const cols = 7;
+  const cols = 8;
+  const q = typeof filter.q === "string" ? filter.q : "";
 
   return (
     <div className={loading ? "is-loading" : undefined}>
@@ -77,6 +79,7 @@ export function DeviceTable({
                 {th("Kompyuter", "hostname", "Nomi bo'yicha (A–Z)")}
                 {th("Maktab", "school", "Maktab nomi bo'yicha (A–Z)")}
                 {th("Holat", "last_seen", "Oxirgi signal — yangisidan")}
+                {th("Tarmoq", "ip", "Ichki IP bo'yicha (tartib bilan)")}
                 {th("Protsessor", "cpu", "Ishlab chiqaruvchi, so'ng avlod — yangisidan")}
                 <th>Videokarta</th>
                 {th("RAM", "ram", "RAM hajmi — kattasidan")}
@@ -88,6 +91,7 @@ export function DeviceTable({
                 <th>Maktab</th>
                 <th>Holat</th>
                 <th>Oxirgi aloqa</th>
+                <th>Tarmoq</th>
                 <th>Texnik holati</th>
                 <th>OS</th>
                 <th>Agent</th>
@@ -120,6 +124,9 @@ export function DeviceTable({
                         <div className="sub" style={{ marginTop: 4 }}>
                           {fmtAgo(d.last_seen_at)}
                         </div>
+                      </td>
+                      <td>
+                        <NetCell d={d} q={q} />
                       </td>
                       <td>
                         {d.cpu_model ? (
@@ -171,6 +178,9 @@ export function DeviceTable({
                       </td>
                       <td className="muted">{fmtAgo(d.last_seen_at)}</td>
                       <td>
+                        <NetCell d={d} q={q} />
+                      </td>
+                      <td>
                         <ConditionBadge condition={d.condition} />
                       </td>
                       <td title={d.os_version}>{OS_LABEL[d.os]}</td>
@@ -204,6 +214,30 @@ export function DeviceTable({
               <Ic name="chevron" />
             </button>
           </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Tarmoq ustuni: ichki IP (asosiy), ostida MAC va tashqi IP. Qidiruv shu maydonlardan biriga
+ * mos kelgan bo'lsa — o'sha qiymat ajratib ko'rsatiladi (nima uchun topilgani ko'rinsin).
+ */
+function NetCell({ d, q }: { d: DeviceRow; q: string }) {
+  if (!d.local_ip && !d.mac && !d.public_ip) return <span className="muted" title="Agent hali yubormagan (eski versiya)">—</span>;
+  const hit = netMatch(d, q);
+  const v = (field: NetMatch, value: string | null | undefined) =>
+    value ? <span className={hit === field ? "net-hit" : undefined}>{value}</span> : <span className="muted">—</span>;
+  return (
+    <div className="net-cell">
+      <b className="mono">{v("local_ip", d.local_ip)}</b>
+      <div className="sub mono" title="Faol tarmoq kartasining MAC manzili">
+        {v("mac", d.mac)}
+      </div>
+      {d.public_ip && (
+        <div className="sub" title="Server ko'rgan tashqi manzil">
+          tashqi <span className="mono">{v("public_ip", d.public_ip)}</span>
         </div>
       )}
     </div>

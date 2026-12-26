@@ -2,6 +2,7 @@ import { lazy, Suspense, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { qs } from "../api/client";
 import type { Level, NodeInfo, Summary } from "../api/types";
+import { useCan } from "../auth/AuthContext";
 import { Card } from "../components/Card";
 import { SplitBar } from "../components/charts/SplitBar";
 import { DeviceTable } from "../components/DeviceTable";
@@ -30,7 +31,12 @@ const MAP_METRICS: { key: MapMetric; label: string; unit: string }[] = [
   { key: "alerts", label: "Ogohlantirish", unit: "count" },
 ];
 // Xarita afsonasida to'liq nom
-const METRIC_TITLE: Record<MapMetric, string> = { online_pct: "Onlayn ulushi", devices: "Kompyuterlar soni", avg_uptime_hours: "O'rtacha ish vaqti (kuniga)", alerts: "Ogohlantirishlar" };
+const METRIC_TITLE: Record<MapMetric, string> = {
+  online_pct: "Onlayn ulushi",
+  devices: "Kompyuterlar soni",
+  avg_uptime_hours: "O'rtacha ish vaqti (kuniga)",
+  alerts: "Ogohlantirishlar",
+};
 
 /**
  * Tuzilma bo'yicha ko'rish: respublika -> viloyat -> tuman -> maktab -> kompyuterlar.
@@ -39,6 +45,7 @@ const METRIC_TITLE: Record<MapMetric, string> = { online_pct: "Onlayn ulushi", d
 export function ExplorePage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const canDevices = useCan()("devices.view");
   const [range, setRange] = useRange("7d");
   const scope = { level: params.get("level"), id: params.get("id") };
   const q = qs({ ...scope, ...rangeQuery(range) });
@@ -47,7 +54,10 @@ export function ExplorePage() {
   const summary = useApi<Summary>(`/api/stats/summary${q}`);
   useReloadOnLive(summary.reload);
 
+  // Daraja va raqam bir javobdan olinadi: manzilda ko'rsatilmagan bo'lsa (viloyat yoki tuman xodimi
+  // menyudan kirganda) server o'z hududini qaytaradi — xaritaga ham aynan shu tugun kerak
   const level = node.data?.level;
+  const nodeId = node.data?.id ?? null;
   const [mapMetric, setMapMetric] = useState<MapMetric>("online_pct");
   const [mapMode, setMapMode] = useState<"2d" | "3d">("2d");
   const from = isoDay(range.from);
@@ -66,7 +76,9 @@ export function ExplorePage() {
     <>
       <div className="page-head">
         <p>
-          {level === "school" ? "Maktabdagi kompyuterlar ro'yxati va holati." : "Qatorni bosing — bir pog'ona ichkariga kirasiz. Yuqoridagi yo'l orqali orqaga qaytish mumkin."}
+          {level === "school"
+            ? "Maktabdagi kompyuterlar ro'yxati va holati."
+            : "Qatorni bosing — bir pog'ona ichkariga kirasiz. Yuqoridagi yo'l orqali orqaga qaytish mumkin."}
         </p>
         <div className="toolbar">
           <RangePicker value={range.key} onChange={setRange} />
@@ -93,8 +105,20 @@ export function ExplorePage() {
           actions={
             <>
               <Segmented small value={mapMetric} options={MAP_METRICS} onChange={setMapMetric} label="Xarita ko'rsatkichi" />
-              <Segmented small value={mapMode} options={[{ key: "2d", label: "2D" }, { key: "3d", label: "3D" }]} onChange={setMapMode} label="2D yoki 3D" />
-              <Link className="btn-ghost btn btn-sm" to={`/map${qs({ level: level === "republic" ? undefined : level, id: scope.id, metric: mapMetric, mode: mapMode === "3d" ? "3d" : undefined, range: range.key })}`}>
+              <Segmented
+                small
+                value={mapMode}
+                options={[
+                  { key: "2d", label: "2D" },
+                  { key: "3d", label: "3D" },
+                ]}
+                onChange={setMapMode}
+                label="2D yoki 3D"
+              />
+              <Link
+                className="btn-ghost btn btn-sm"
+                to={`/map${qs({ level: level === "republic" ? undefined : level, id: nodeId, metric: mapMetric, mode: mapMode === "3d" ? "3d" : undefined, range: range.key })}`}
+              >
                 <Ic name="external" size="xs" /> To'liq xarita
               </Link>
             </>
@@ -104,7 +128,7 @@ export function ExplorePage() {
             <GeoMap
               className="geomap--embed"
               embedded
-              focus={{ level, id: scope.id }}
+              focus={{ level, id: nodeId }}
               metric={{ id: mm.key, label: METRIC_TITLE[mm.key], unit: mm.unit }}
               from={from}
               to={to}
@@ -126,7 +150,7 @@ export function ExplorePage() {
         <ChildrenTable summary={summary.data} loading={summary.loading} onOpen={open} title={node.data?.name ?? ""} />
       )}
 
-      {level === "school" && (
+      {level === "school" && canDevices && (
         <Card title="Maktab kompyuterlari" subtitle="Holat ustuni jonli yangilanadi">
           <DeviceTable filter={scope} />
         </Card>
@@ -179,7 +203,18 @@ function ChildrenTable({ summary, loading, onOpen, title }: { summary: Summary; 
     downloadCsv(
       `${title || "hisobot"} - ${CHILD_TITLE[summary.child_level!].toLowerCase()}.csv`,
       ["Nomi", "Kompyuterlar", "Onlayn", "Aloqa yo'q", "O'chiq", "Onlayn %", "Davrda yoqilgan %", "O'rtacha ish vaqti (soat/kun)", "Ogohlantirish", "Nosoz"],
-      rows.map((c) => [c.name, c.total, c.online, c.no_connection, c.offline, c.percent.online, c.percent.active, Math.round((c.avg_uptime_seconds_per_day / 3600) * 10) / 10, c.alerts, c.broken]),
+      rows.map((c) => [
+        c.name,
+        c.total,
+        c.online,
+        c.no_connection,
+        c.offline,
+        c.percent.online,
+        c.percent.active,
+        Math.round((c.avg_uptime_seconds_per_day / 3600) * 10) / 10,
+        c.alerts,
+        c.broken,
+      ]),
     );
 
   return (
@@ -189,7 +224,14 @@ function ChildrenTable({ summary, loading, onOpen, title }: { summary: Summary; 
       loading={loading}
       actions={
         <>
-          <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Nomi bo'yicha…" aria-label="Nomi bo'yicha qidirish" style={{ minHeight: 36, width: 180 }} />
+          <input
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Nomi bo'yicha…"
+            aria-label="Nomi bo'yicha qidirish"
+            style={{ minHeight: 36, width: 180 }}
+          />
           <button className="btn-ghost btn-sm" onClick={exportCsv}>
             <Ic name="download" size="xs" /> CSV
           </button>
@@ -223,7 +265,12 @@ function ChildrenTable({ summary, loading, onOpen, title }: { summary: Summary; 
                 <td className="num">{fmtNumber(c.total)}</td>
                 <td className="split-col" onClick={(e) => e.stopPropagation()}>
                   <SplitBar
-                    parts={(["online", "no_connection", "offline"] as const).map((s) => ({ key: s, label: STATUS_META[s].label, value: c[s], color: STATUS_META[s].color }))}
+                    parts={(["online", "no_connection", "offline"] as const).map((s) => ({
+                      key: s,
+                      label: STATUS_META[s].label,
+                      value: c[s],
+                      color: STATUS_META[s].color,
+                    }))}
                   />
                 </td>
                 <td className="num">{fmtNumber(c.online)}</td>

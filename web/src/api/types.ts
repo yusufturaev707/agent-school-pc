@@ -4,14 +4,90 @@ export type Level = "republic" | "region" | "district" | "school";
 export type DeviceStatus = "online" | "offline" | "no_connection";
 export type Condition = "working" | "broken";
 
+/** Ruxsat kodlari (server: internal/server/auth/permissions.go). */
+export type Permission =
+  | "dashboard.view"
+  | "analytics.view"
+  | "map.view"
+  | "devices.view"
+  | "devices.software"
+  | "alerts.view"
+  | "events.view"
+  | "updates.view"
+  | "users.view"
+  | "devices.edit"
+  | "devices.command"
+  | "devices.uninstall"
+  | "alerts.resolve"
+  | "org.manage"
+  | "schools.location"
+  | "users.manage"
+  | "roles.manage"
+  | "updates.manage";
+
+export interface RoleRef {
+  id: number;
+  code: string | null; // tizim rollari: admin, republic, region, district, school
+  name: string;
+}
+
+/** Tizimga kirgan foydalanuvchi: level — QAYERNI ko'radi, role va permissions — NIMA qila oladi. */
 export interface User {
   id: number;
   username: string;
   full_name: string;
-  role: Level;
+  level: Level;
+  role: RoleRef;
+  permissions: Permission[];
   region_id: number | null;
   district_id: number | null;
   school_id: number | null;
+}
+
+export interface PermissionInfo {
+  code: Permission;
+  group: string;
+  label: string;
+  description: string;
+  republic_only: boolean;
+  requires: Permission[] | null;
+}
+
+export interface Role {
+  id: number;
+  code: string | null;
+  name: string;
+  description: string;
+  level: Level;
+  permissions: Permission[];
+  is_system: boolean;
+  /** Butun tizim bo'yicha — faqat respublika darajasidagi foydalanuvchiga keladi */
+  users_count: number | null;
+  active_users_count: number | null;
+  updated_at: string;
+  can_assign: boolean;
+  can_edit: boolean;
+  perms_locked: boolean;
+}
+
+/** Admin paneldagi foydalanuvchilar ro'yxati qatori. */
+export interface AdminUser {
+  id: number;
+  username: string;
+  full_name: string;
+  level: Level;
+  role: RoleRef;
+  region_id: number | null;
+  district_id: number | null;
+  school_id: number | null;
+  region_name: string;
+  district_name: string;
+  school_name: string;
+  is_active: boolean;
+  created_at: string;
+  last_login_at: string | null;
+  is_self: boolean;
+  can_manage: boolean;
 }
 
 export interface PathItem {
@@ -87,6 +163,8 @@ export interface DeviceRow {
   agent_version: string | null;
   condition: Condition;
   status: DeviceStatus;
+  /** Faqat kartochkada (GET /api/devices/{id}): holat sababi, masalan offline + sleep — uyqu rejimida */
+  status_reason?: string;
   last_seen_at: string | null;
   school_name: string;
   // Kompyuterlar ro'yxatidagi qo'shimcha maydonlar (GET /api/devices). Bo'sh / null — ma'lumot yo'q.
@@ -105,6 +183,10 @@ export interface DeviceRow {
   disk_type?: string;
   disk_gb?: number | null;
   has_camera?: boolean | null;
+  /** Faol tarmoq kartasining ichki IP'si va MAC'i (agent yuboradi), server ko'rgan tashqi IP. null — aniqlanmagan. */
+  local_ip?: string | null;
+  public_ip?: string | null;
+  mac?: string | null;
 }
 
 /** GET /api/devices/facets — filtr bo'limi va undagi qiymatlar (kompyuterlar soni bilan). */
@@ -146,16 +228,36 @@ export interface Page<T> {
   page_size: number;
 }
 
-export interface Device extends Omit<DeviceRow, "school_name"> {
+export interface Device extends DeviceRow {
   school_id: number;
   district_id: number;
   region_id: number;
+  district_name: string;
+  region_name: string;
   status_changed_at: string | null;
   enrolled_at: string;
   uninstalled_at: string | null;
+  /** SMBIOS tizim UUID'i (agent yuboradi). null — hali aniqlanmagan (eski agent). */
+  machine_uuid: string | null;
+  /** Serverga chiqadigan faol tarmoq kartasi: ichki IP, MAC va karta nomi */
+  local_ip: string | null;
+  mac: string | null;
+  net_iface: string | null;
+  /** Server ko'rgan tashqi (public) manzil — maktab internetining NAT manzili */
+  public_ip: string | null;
+  net_seen_at: string | null;
 }
 
-export type SegmentState = "on" | "on_no_connection" | "off";
+/** GET /api/devices/{id}/usage/sessions — bitta dastur sessiyasi (oynasi oldingi planda) */
+export interface AppSession {
+  start: string;
+  end: string;
+  app_name: string;
+  duration_sec: number;
+}
+
+/** unknown — aloqa uzilgan va kompyuter hali qaytmagan: yoniqmi yoki o'chiqmi, noma'lum */
+export type SegmentState = "on" | "on_no_connection" | "off" | "unknown";
 
 export interface Segment {
   start: string;
@@ -168,6 +270,8 @@ export interface Timeline {
   segments: Segment[];
   totals: Record<SegmentState, number>;
   power_events: { time: string; kind: string }[];
+  /** Server ko'rgan aloqa o'zgarishlari; reason: shutdown | sleep | agent_stop | disconnect | timeout ... */
+  status_events: { time: string; status: DeviceStatus; reason: string }[];
 }
 
 export interface UptimeBucket {
@@ -185,6 +289,64 @@ export interface Software {
   version: string;
   publisher: string | null;
   installed_on: string | null;
+  /** Agent 1.2+: hajmi (bayt), o'rnatilgan papka, kim uchun o'rnatilgan va ikonka kaliti */
+  size_bytes?: number | null;
+  location?: string;
+  scope?: "" | "machine" | "user";
+  icon_key?: string;
+}
+
+export type PeripheralKind =
+  | "keyboard"
+  | "mouse"
+  | "storage"
+  | "phone"
+  | "camera"
+  | "monitor"
+  | "printer"
+  | "audio"
+  | "gamepad"
+  | "scanner"
+  | "reader"
+  | "biometric"
+  | "network"
+  | "other";
+
+export type PeripheralBus = "usb" | "bluetooth" | "internal" | "network" | "display" | "other";
+
+/** Kompyuterga ulangan (yoki avval ulangan) tashqi qurilma */
+export interface Peripheral {
+  key: string;
+  kind: PeripheralKind;
+  name: string;
+  vendor: string;
+  serial: string;
+  bus: PeripheralBus;
+  /** "046D:C52B" (VID:PID) */
+  usb_id: string;
+  capacity_bytes: number | null;
+  detail: string;
+  connected: boolean;
+  first_seen_at: string;
+  last_connected_at: string;
+  last_disconnected_at: string | null;
+  connect_count: number;
+}
+
+export interface PeripheralEvent {
+  time: string;
+  key: string;
+  kind: PeripheralKind;
+  name: string;
+  action: "connected" | "disconnected";
+}
+
+export interface PeripheralsData {
+  /** false — agent eski (tashqi qurilmalarni yubormaydi) */
+  supported: boolean;
+  updated_at: string | null;
+  items: Peripheral[];
+  events: PeripheralEvent[];
 }
 
 export interface SoftwareChange {
@@ -200,6 +362,8 @@ export interface Component {
   model: string;
   vendor: string;
   slot: string;
+  /** RAM: "DDR4"; disk: "NVMe" | "SSD" | "HDD"; boshqalar — bo'sh */
+  type: string;
   capacity_bytes: number | null;
   first_seen_at: string;
   last_seen_at: string;

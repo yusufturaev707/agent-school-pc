@@ -35,12 +35,13 @@ const share = (s: GeoSchool) => (s.devices ? Math.round((s.online / s.devices) *
 const splitParts = (s: GeoSchool) =>
   (["online", "no_connection", "offline"] as const).map((k) => ({ key: k, label: STATUS_META[k].label, value: s[k], color: STATUS_META[k].color }));
 /** Koordinata matni: kartada 5 xona (~1 m), jadvalda 4 xona (~10 m) — joy tejash uchun */
-const coord = (s: GeoSchool, digits = 5) => (s.latitude !== null && s.longitude !== null ? `${s.latitude.toFixed(digits)}, ${s.longitude.toFixed(digits)}` : null);
+const coord = (s: GeoSchool, digits = 5) =>
+  s.latitude !== null && s.longitude !== null ? `${s.latitude.toFixed(digits)}, ${s.longitude.toFixed(digits)}` : null;
 
 function baseFocus(u: ReturnType<typeof useUser>): MapFocus {
-  if (u.role === "region") return { level: "region", id: u.region_id };
-  if (u.role === "district") return { level: "district", id: u.district_id };
-  if (u.role === "school") return { level: "school", id: u.school_id };
+  if (u.level === "region") return { level: "region", id: u.region_id };
+  if (u.level === "district") return { level: "district", id: u.district_id };
+  if (u.level === "school") return { level: "school", id: u.school_id };
   return { level: "republic" };
 }
 
@@ -64,7 +65,7 @@ export function SchoolsPage() {
     setParams(
       (p) => {
         const n = new URLSearchParams(p);
-        for (const [k, v] of Object.entries(patch)) (v ? n.set(k, v) : n.delete(k));
+        for (const [k, v] of Object.entries(patch)) v ? n.set(k, v) : n.delete(k);
         return n;
       },
       { replace: true },
@@ -89,7 +90,11 @@ export function SchoolsPage() {
   const regionName = regions.find((r) => String(r.id) === region)?.name ?? districtInfo?.region_name;
   usePageMeta({
     title: "Maktablar",
-    crumbs: [{ label: "Tuzilma" }, ...(regionName ? [{ label: regionName }] : []), ...(districtInfo ? [{ label: districtInfo.name, to: `/districts${qs({ district: districtInfo.id })}` }] : [])],
+    crumbs: [
+      { label: "Tuzilma" },
+      ...(regionName ? [{ label: regionName }] : []),
+      ...(districtInfo ? [{ label: districtInfo.name, to: `/districts${qs({ district: districtInfo.id })}` }] : []),
+    ],
   });
 
   const scope = district ? { level: "district", id: district } : region ? { level: "region", id: region } : {};
@@ -165,7 +170,10 @@ export function SchoolsPage() {
           <Link className="pill" to={`/districts${qs({ region: region || undefined })}`}>
             Tumanlar
           </Link>
-          <Link className="pill" to={`/map${qs({ ...(district ? { level: "district", id: district } : region ? { level: "region", id: region } : {}), layers: "s" })}`}>
+          <Link
+            className="pill"
+            to={`/map${qs({ ...(district ? { level: "district", id: district } : region ? { level: "region", id: region } : {}), layers: "s" })}`}
+          >
             To'liq xarita
           </Link>
         </nav>
@@ -175,7 +183,10 @@ export function SchoolsPage() {
         {regions.length > 0 && (
           <label className="select-field">
             <span>Viloyat</span>
-            <select value={region || (districtInfo ? String(districtInfo.region_id) : "")} onChange={(e) => set({ region: e.target.value, district: null, school: null })}>
+            <select
+              value={region || (districtInfo ? String(districtInfo.region_id) : "")}
+              onChange={(e) => set({ region: e.target.value, district: null, school: null })}
+            >
               <option value="">Barcha viloyatlar</option>
               {regions.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -185,7 +196,7 @@ export function SchoolsPage() {
             </select>
           </label>
         )}
-        {user.role !== "district" && user.role !== "school" && (
+        {user.level !== "district" && user.level !== "school" && (
           <label className="select-field">
             <span>Tuman</span>
             <select value={district} onChange={(e) => set({ district: e.target.value, school: null })}>
@@ -233,7 +244,12 @@ export function SchoolsPage() {
           <span>Qidiruv</span>
           <input type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="Maktab nomi yoki kodi" />
         </label>
-        <button type="button" className={onlyAlerts ? "chip active" : "chip"} aria-pressed={onlyAlerts} onClick={() => set({ alerts: onlyAlerts ? null : "1" })}>
+        <button
+          type="button"
+          className={onlyAlerts ? "chip active" : "chip"}
+          aria-pressed={onlyAlerts}
+          onClick={() => set({ alerts: onlyAlerts ? null : "1" })}
+        >
           {onlyAlerts ? <Ic name="check" size="xs" /> : <i className="sw sw--round" style={{ background: "var(--status-critical)" }} />}
           Faqat xavfi borlar
         </button>
@@ -242,7 +258,13 @@ export function SchoolsPage() {
       <section className="stat-strip" aria-live="polite" aria-busy={schools.loading && !schools.data}>
         <Stat label="Maktablar" value={schools.data ? fmtNumber(filtered.length) : "—"} sub={`${fmtNumber(counts.devices)} ta kompyuter`} />
         {SCHOOL_STATE_ORDER.map((k) => (
-          <Stat key={k} label={SCHOOL_STATE[k].short} color={SCHOOL_STATE[k].color} value={schools.data ? fmtNumber(counts.byState[k]) : "—"} sub={pctOf(counts.byState[k])} />
+          <Stat
+            key={k}
+            label={SCHOOL_STATE[k].short}
+            color={SCHOOL_STATE[k].color}
+            value={schools.data ? fmtNumber(counts.byState[k]) : "—"}
+            sub={pctOf(counts.byState[k])}
+          />
         ))}
         <Stat label="Xavfi bor" color="var(--status-critical)" value={schools.data ? fmtNumber(counts.alerts) : "—"} sub="hal qilinmagan" />
         <Stat label="Joylashuvsiz" value={schools.data ? fmtNumber(counts.unlocated) : "—"} sub="koordinata kiritilmagan" />
@@ -253,7 +275,18 @@ export function SchoolsPage() {
           <Card
             title={`${districtInfo?.name ?? regionName ?? "O'zbekiston"} · ${fmtNumber(filtered.length)} ta maktab`}
             subtitle="Nuqtani bosing — tafsiloti o'ngda. Bo'sh doira — joylashuvi taxminiy. Kattalashtirish: Ctrl + g'ildirak"
-            actions={<Segmented small value={mode} options={[{ key: "2d", label: "2D" }, { key: "3d", label: "3D" }]} onChange={(v) => set({ mode: v === "3d" ? "3d" : null })} label="2D yoki 3D" />}
+            actions={
+              <Segmented
+                small
+                value={mode}
+                options={[
+                  { key: "2d", label: "2D" },
+                  { key: "3d", label: "3D" },
+                ]}
+                onChange={(v) => set({ mode: v === "3d" ? "3d" : null })}
+                label="2D yoki 3D"
+              />
+            }
           >
             <Suspense fallback={<div className="geomap geomap--embed geomap--loading">Xarita yuklanmoqda…</div>}>
               <GeoMap
@@ -264,7 +297,7 @@ export function SchoolsPage() {
                 from={today}
                 to={today}
                 mode={mode}
-                layers={{ districts: !!(region || district) || user.role !== "republic", schools: true, devices: false }}
+                layers={{ districts: !!(region || district) || user.level !== "republic", schools: true, devices: false }}
                 schools={schools.data ? filtered : null}
                 selected={selection}
                 onSelect={(s) => {
@@ -300,10 +333,40 @@ export function SchoolsPage() {
             onClick={() =>
               downloadCsv(
                 `maktablar ${today}.csv`,
-                ["ID", "Kod", "Maktab", "Tuman", "Viloyat", "Kompyuterlar", "Onlayn", "Aloqa yo'q", "O'chiq", "Buzuq", "Ochiq xavflar", "Holat", "Kenglik", "Uzunlik"],
+                [
+                  "ID",
+                  "Kod",
+                  "Maktab",
+                  "Tuman",
+                  "Viloyat",
+                  "Kompyuterlar",
+                  "Onlayn",
+                  "Aloqa yo'q",
+                  "O'chiq",
+                  "Buzuq",
+                  "Ochiq xavflar",
+                  "Holat",
+                  "Kenglik",
+                  "Uzunlik",
+                ],
                 sorted.map((s) => {
                   const d = districtById.get(s.district_id);
-                  return [s.id, s.code, s.name, d?.name, d?.region_name, s.devices, s.online, s.no_connection, s.offline, s.broken, s.open_alerts, SCHOOL_STATE[schoolState(s)].short, s.latitude, s.longitude];
+                  return [
+                    s.id,
+                    s.code,
+                    s.name,
+                    d?.name,
+                    d?.region_name,
+                    s.devices,
+                    s.online,
+                    s.no_connection,
+                    s.offline,
+                    s.broken,
+                    s.open_alerts,
+                    SCHOOL_STATE[schoolState(s)].short,
+                    s.latitude,
+                    s.longitude,
+                  ];
                 }),
               )
             }
@@ -390,7 +453,13 @@ export function SchoolsPage() {
                     <td className="num">{s.open_alerts ? <span className="chip chip--error">{fmtNumber(s.open_alerts)}</span> : "0"}</td>
                     <td>{c ? <span className="mono">{c}</span> : <span className="muted small">Belgilanmagan</span>}</td>
                     <td className="num">
-                      <Link className="icon-btn" to={`/devices${qs({ level: "school", id: s.id })}`} onClick={(e) => e.stopPropagation()} aria-label={`${s.name} kompyuterlari`} title="Kompyuterlari">
+                      <Link
+                        className="icon-btn"
+                        to={`/devices${qs({ level: "school", id: s.id })}`}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`${s.name} kompyuterlari`}
+                        title="Kompyuterlari"
+                      >
                         <Ic name="chevron" size="s" />
                       </Link>
                     </td>
@@ -413,7 +482,17 @@ export function SchoolsPage() {
 }
 
 /** Hech narsa tanlanmagan: onlayn ulushi eng past maktablar (filtrlanganlar orasida) */
-function Worst({ items, districtById, loading, onPick }: { items: GeoSchool[]; districtById: Map<number, DistrictStat>; loading: boolean; onPick: (id: number) => void }) {
+function Worst({
+  items,
+  districtById,
+  loading,
+  onPick,
+}: {
+  items: GeoSchool[];
+  districtById: Map<number, DistrictStat>;
+  loading: boolean;
+  onPick: (id: number) => void;
+}) {
   const list = items
     .filter((s) => s.devices > 0)
     .sort((a, b) => share(a)! - share(b)! || b.devices - a.devices)

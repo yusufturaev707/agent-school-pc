@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { qs } from "../api/client";
 import type { CommandCenter, CommandNode, EventItem, Level } from "../api/types";
+import { useCan } from "../auth/AuthContext";
 import { AlertKinds } from "../components/AlertKinds";
 import { Card } from "../components/Card";
 import { Ic, type IconName } from "../components/Icon";
@@ -49,7 +50,9 @@ export function CommandPage() {
   useReloadOnLive(bump, 15_000);
 
   const cc = useApi<CommandCenter>(`/api/stats/command${qs({ _: nonce })}`, { refreshMs: 30_000 });
-  const stream = useApi<{ items: EventItem[] }>(`/api/events${qs({ limit: 14, _: nonce })}`, { refreshMs: 15_000 });
+  // Agent oqimi — hodisalar jurnali ruxsati bilan
+  const canEvents = useCan()("events.view");
+  const stream = useApi<{ items: EventItem[] }>(canEvents ? `/api/events${qs({ limit: 14, _: nonce })}` : null, { refreshMs: 15_000 });
 
   usePageMeta({ title: "Boshqaruv markazi" });
 
@@ -89,34 +92,36 @@ export function CommandPage() {
 
       {/* ---------------- Xulosalar ---------------- */}
       {cc.error && !data ? (
-        <Card title="Bugungi asosiy xulosalar" error={cc.error}>{null}</Card>
+        <Card title="Bugungi asosiy xulosalar" error={cc.error}>
+          {null}
+        </Card>
       ) : (
         <div className="cq">
           <section className="insights" aria-label="Bugungi asosiy xulosalar" aria-busy={cc.loading && !data}>
-          {!data && [0, 1, 2].map((i) => <div key={i} className="insight is-loading" />)}
-          {data?.insights.length === 0 && <div className="insight tone-neutral">Ma'lumot hali mavjud emas — doirada kompyuter yo'q.</div>}
-          {data?.insights.map((i, k) => {
-            const body = (
-              <>
-                <span className="insight__ic">
-                  <Ic name={INSIGHT_ICON[i.icon] ?? "sparkles"} />
-                </span>
-                <span>
-                  <b className="insight__title">{i.title}</b>
-                  <span className="insight__text">{i.text}</span>
-                </span>
-              </>
-            );
-            return i.link ? (
-              <Link key={k} to={i.link} className={`insight tone-${i.tone}`}>
-                {body}
-              </Link>
-            ) : (
-              <div key={k} className={`insight tone-${i.tone}`}>
-                {body}
-              </div>
-            );
-          })}
+            {!data && [0, 1, 2].map((i) => <div key={i} className="insight is-loading" />)}
+            {data?.insights.length === 0 && <div className="insight tone-neutral">Ma'lumot hali mavjud emas — doirada kompyuter yo'q.</div>}
+            {data?.insights.map((i, k) => {
+              const body = (
+                <>
+                  <span className="insight__ic">
+                    <Ic name={INSIGHT_ICON[i.icon] ?? "sparkles"} />
+                  </span>
+                  <span>
+                    <b className="insight__title">{i.title}</b>
+                    <span className="insight__text">{i.text}</span>
+                  </span>
+                </>
+              );
+              return i.link ? (
+                <Link key={k} to={i.link} className={`insight tone-${i.tone}`}>
+                  {body}
+                </Link>
+              ) : (
+                <div key={k} className={`insight tone-${i.tone}`}>
+                  {body}
+                </div>
+              );
+            })}
           </section>
         </div>
       )}
@@ -137,55 +142,64 @@ export function CommandPage() {
 
       {/* ---------------- Xavfsizlik, ogohlantirishlar, oqim ---------------- */}
       <div className="cq">
-      <div className="cmd-bottom">
-        <Card
-          title="Xavfsizlik indeksi"
-          subtitle="Quyidagi tekshiruvlardan o'tgan kompyuterlar ulushining o'rtachasi"
-          loading={cc.loading && !data}
-          error={cc.error}
-          empty={data?.security.score == null}
-        >
-          {data?.security.score != null && <Security score={data.security.score} checks={data.security.checks} />}
-        </Card>
+        <div className="cmd-bottom">
+          <Card
+            title="Xavfsizlik indeksi"
+            subtitle="Quyidagi tekshiruvlardan o'tgan kompyuterlar ulushining o'rtachasi"
+            loading={cc.loading && !data}
+            error={cc.error}
+            empty={data?.security.score == null}
+          >
+            {data?.security.score != null && <Security score={data.security.score} checks={data.security.checks} />}
+          </Card>
 
-        <Card
-          title="Hal qilinmagan ogohlantirishlar"
-          subtitle="Turi bo'yicha · eng ko'pi birinchi"
-          loading={cc.loading && !data}
-          error={cc.error}
-          empty={data?.open_alerts.length === 0}
-          actions={
-            <Link className="text-btn" to="/alerts">
-              Barchasi
-            </Link>
-          }
-        >
-          {data && data.open_alerts.length > 0 && (
-            <>
-              <p className="big-count">
-                <b>{fmtNumber(data.totals.open_alerts)}</b> ta ochiq
-              </p>
-              <AlertKinds items={data.open_alerts} />
-            </>
+          <Card
+            title="Hal qilinmagan ogohlantirishlar"
+            subtitle="Turi bo'yicha · eng ko'pi birinchi"
+            loading={cc.loading && !data}
+            error={cc.error}
+            empty={data?.open_alerts.length === 0}
+            actions={
+              <Link className="text-btn" to="/alerts">
+                Barchasi
+              </Link>
+            }
+          >
+            {data && data.open_alerts.length > 0 && (
+              <>
+                <p className="big-count">
+                  <b>{fmtNumber(data.totals.open_alerts)}</b> ta ochiq
+                </p>
+                <AlertKinds items={data.open_alerts} />
+              </>
+            )}
+          </Card>
+
+          {canEvents && (
+            <Card
+              title="Agent oqimi"
+              subtitle="Eng so'nggi hodisalar · jonli"
+              loading={stream.loading && !stream.data}
+              error={stream.error}
+              empty={stream.data?.items.length === 0}
+            >
+              <div className="terminal" role="log" aria-live="off" aria-label="Agent hodisalari">
+                {stream.data?.items.map((e, i) => {
+                  const tag = termTag(e);
+                  return (
+                    <div key={`${e.time}-${e.device_id}-${i}`} className="terminal__line" title={fmtDateTime(e.time)}>
+                      <span className="terminal__t">{new Date(e.time).toLocaleTimeString("uz-UZ", { hour12: false })}</span>{" "}
+                      <span className={`terminal__tag t-${tag}`}>[{tag}]</span>{" "}
+                      <span className="terminal__msg">
+                        {e.region_name.replace(/ viloyati$/, "")}/{e.school_name}/<Link to={`/devices/${e.device_id}`}>{e.hostname}</Link> {termText(e)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
           )}
-        </Card>
-
-        <Card title="Agent oqimi" subtitle="Eng so'nggi hodisalar · jonli" loading={stream.loading && !stream.data} error={stream.error} empty={stream.data?.items.length === 0}>
-          <div className="terminal" role="log" aria-live="off" aria-label="Agent hodisalari">
-            {stream.data?.items.map((e, i) => {
-              const tag = termTag(e);
-              return (
-                <div key={`${e.time}-${e.device_id}-${i}`} className="terminal__line" title={fmtDateTime(e.time)}>
-                  <span className="terminal__t">{new Date(e.time).toLocaleTimeString("uz-UZ", { hour12: false })}</span> <span className={`terminal__tag t-${tag}`}>[{tag}]</span>{" "}
-                  <span className="terminal__msg">
-                    {e.region_name.replace(/ viloyati$/, "")}/{e.school_name}/<Link to={`/devices/${e.device_id}`}>{e.hostname}</Link> {termText(e)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </Card>
-      </div>
+        </div>
       </div>
     </>
   );
@@ -220,13 +234,33 @@ function BigRing({ node: t }: { node: CommandNode }) {
       <svg viewBox="0 0 240 240" role="img" aria-label={`Kompyuterlarning ${fmtPercent(p)} onlayn: ${t.online} / ${t.total}`}>
         <circle cx="120" cy="120" r={R} fill="none" stroke="var(--surface-2)" strokeWidth="20" />
         {on > 0 && (
-          <circle cx="120" cy="120" r={R} fill="none" stroke="var(--status-good)" strokeWidth="20" strokeLinecap="butt" strokeDasharray={`${Math.max(on * C - gap, 0)} ${C}`} transform="rotate(-90 120 120)">
+          <circle
+            cx="120"
+            cy="120"
+            r={R}
+            fill="none"
+            stroke="var(--status-good)"
+            strokeWidth="20"
+            strokeLinecap="butt"
+            strokeDasharray={`${Math.max(on * C - gap, 0)} ${C}`}
+            transform="rotate(-90 120 120)"
+          >
             <title>Onlayn: {fmtNumber(t.online)}</title>
           </circle>
         )}
         {nc > 0 && (
-          <circle cx="120" cy="120" r={R} fill="none" stroke="var(--status-warning)" strokeWidth="20" strokeDasharray={`${Math.max(nc * C - gap, 0)} ${C}`} strokeDashoffset={-on * C} transform="rotate(-90 120 120)">
-            <title>Yoniq, aloqa yo'q: {fmtNumber(t.no_connection)}</title>
+          <circle
+            cx="120"
+            cy="120"
+            r={R}
+            fill="none"
+            stroke="var(--status-warning)"
+            strokeWidth="20"
+            strokeDasharray={`${Math.max(nc * C - gap, 0)} ${C}`}
+            strokeDashoffset={-on * C}
+            transform="rotate(-90 120 120)"
+          >
+            <title>Aloqa yo'q: {fmtNumber(t.no_connection)}</title>
           </circle>
         )}
         <text x="120" y="118" textAnchor="middle" className="bigring__v">
@@ -241,7 +275,7 @@ function BigRing({ node: t }: { node: CommandNode }) {
       </svg>
       <div className="bigring__stats">
         <RingStat color="var(--status-good)" value={t.online} label="Onlayn" />
-        <RingStat color="var(--status-warning)" value={t.no_connection} label="Aloqa yo'q" title="Kompyuter yoniq, lekin serverga signal yubormayapti" />
+        <RingStat color="var(--status-warning)" value={t.no_connection} label="Aloqa yo'q" title="Aloqa kutilmaganda uzilgan: kompyuter yoniq yoki o'chiqligi noma'lum" />
         <RingStat color="var(--surface-2)" value={t.offline} label="O'chiq" />
       </div>
     </div>
@@ -313,7 +347,11 @@ function Ranking({ data, child, avgLabel }: { data: CommandCenter; child: Level;
               const p = round1(pct(c));
               return (
                 <li key={c.id}>
-                  <button className={c.id === sel?.id ? "rank__row rank__row--sub is-selected" : "rank__row rank__row--sub"} aria-pressed={c.id === sel?.id} onClick={() => setSelected(c.id)}>
+                  <button
+                    className={c.id === sel?.id ? "rank__row rank__row--sub is-selected" : "rank__row rank__row--sub"}
+                    aria-pressed={c.id === sel?.id}
+                    onClick={() => setSelected(c.id)}
+                  >
                     <span className="rank__n">{rankOf.get(c.id) ?? "—"}</span>
                     <span className="rank__name">
                       {c.name}
@@ -340,14 +378,28 @@ function Ranking({ data, child, avgLabel }: { data: CommandCenter; child: Level;
 /** Asosiy muammo — qat'iy qoida: aloqasizlar ≥15% → o'chiqlar ≥30% → ochiq ogohlantirish → agentsiz maktablar. */
 function mainIssue(n: CommandNode): { text: string; tone: "warning" | "error" | "success" | "neutral" } {
   if (n.total === 0) return { text: "Hali kompyuter ulanmagan", tone: "neutral" };
-  if (n.no_connection / n.total >= 0.15) return { text: `${fmtNumber(n.no_connection)} ta kompyuter yoniq, lekin aloqa yo'q`, tone: "warning" };
+  if (n.no_connection / n.total >= 0.15) return { text: `${fmtNumber(n.no_connection)} ta kompyuter bilan aloqa yo'q`, tone: "warning" };
   if (n.offline / n.total >= 0.3) return { text: `${fmtNumber(n.offline)} ta kompyuter o'chiq`, tone: "warning" };
   if (n.open_alerts > 0) return { text: `${fmtNumber(n.open_alerts)} ta hal qilinmagan ogohlantirish`, tone: "error" };
   if (n.schools_covered < n.schools) return { text: `${fmtNumber(n.schools - n.schools_covered)} ta maktabda agent o'rnatilmagan`, tone: "warning" };
   return { text: "Jiddiy muammo yo'q", tone: "success" };
 }
 
-function Detail({ node: n, child, rank, ranked, avg, avgLabel }: { node: CommandNode; child: Level; rank?: number; ranked: number; avg: number; avgLabel: string }) {
+function Detail({
+  node: n,
+  child,
+  rank,
+  ranked,
+  avg,
+  avgLabel,
+}: {
+  node: CommandNode;
+  child: Level;
+  rank?: number;
+  ranked: number;
+  avg: number;
+  avgLabel: string;
+}) {
   const p = round1(pct(n));
   const issue = mainIssue(n);
   const link = child === "school" ? `/devices${qs({ level: "school", id: n.id })}` : `/explore${qs({ level: child, id: n.id })}`;
@@ -361,7 +413,8 @@ function Detail({ node: n, child, rank, ranked, avg, avgLabel }: { node: Command
       <div>
         <h3 className="detail__name">{n.name}</h3>
         <div className="muted small">
-          {fmtNumber(n.schools)} ta maktab{n.schools_covered < n.schools && ` (${fmtNumber(n.schools_covered)} tasida agent)`} · {fmtNumber(n.total)} ta kompyuter
+          {fmtNumber(n.schools)} ta maktab{n.schools_covered < n.schools && ` (${fmtNumber(n.schools_covered)} tasida agent)`} · {fmtNumber(n.total)} ta
+          kompyuter
         </div>
       </div>
       <div>
@@ -412,7 +465,8 @@ function Detail({ node: n, child, rank, ranked, avg, avgLabel }: { node: Command
         <b>{issue.text}</b>
       </div>
       <Link to={link} className="btn detail__go">
-        {child === "school" ? "Maktab kompyuterlarini ko'rish" : `${CHILD[child].one[0].toUpperCase()}${CHILD[child].one.slice(1)} ichiga kirish`} <Ic name="chevron" size="xs" />
+        {child === "school" ? "Maktab kompyuterlarini ko'rish" : `${CHILD[child].one[0].toUpperCase()}${CHILD[child].one.slice(1)} ichiga kirish`}{" "}
+        <Ic name="chevron" size="xs" />
       </Link>
     </section>
   );

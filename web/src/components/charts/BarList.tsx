@@ -5,6 +5,8 @@ export interface BarItem {
   key: string;
   label: string;
   value: number;
+  /** Nom oldidagi belgi (masalan, ishlab chiqaruvchi logotipi) */
+  icon?: ReactNode;
   /** Tooltip'dagi qo'shimcha qator (masalan, "120 ta kompyuter") */
   extra?: ReactNode;
 }
@@ -31,11 +33,13 @@ export function BarList({ items, format, onSelect }: { items: BarItem[]; format:
             </>,
           )}
         >
-          <span className="barlist-label" title={it.label}>
-            {it.label}
+          <span className={it.icon ? "barlist-label barlist-label--icon" : "barlist-label"} title={it.label}>
+            {it.icon}
+            {it.icon ? <span className="barlist-name">{it.label}</span> : it.label}
           </span>
           <span className="barlist-track">
-            <span className="barlist-bar" style={{ width: `${(it.value / max) * 100}%` }} />
+            {/* 6rem — ustun uchidagi qiymat yozuvi uchun joy; hamma ustun shu qoldiqqa nisbatan chiziladi */}
+            <span className="barlist-bar" style={{ width: `calc((100% - 6rem) * ${it.value / max})` }} />
             <span className="barlist-value">{format(it.value)}</span>
           </span>
         </li>

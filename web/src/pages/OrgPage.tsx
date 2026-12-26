@@ -1,8 +1,8 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { qs } from "../api/client";
-import { ORG_TEXT, createOrg, deleteOrg, orgChildrenPath, updateOrg, type OrgChildren, type OrgInput, type OrgItem, type OrgKind } from "../api/org";
-import type { Level, NodeInfo, User } from "../api/types";
+import { ORG_TEXT, deleteOrg, type OrgChildren, type OrgItem, type OrgKind } from "../api/org";
+import type { Level, NodeInfo } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { Card } from "../components/Card";
 import { Ic } from "../components/Icon";
@@ -10,12 +10,15 @@ import { usePageMeta } from "../components/PageMeta";
 import { Sheet, useToast } from "../components/ui";
 import { useApi } from "../hooks/useApi";
 import { fmtNumber } from "../lib/format";
+import { byName } from "../lib/text";
+import { OrgForm, type OrgSaved } from "./OrgForm";
 
 /*
  * Tuzilmani boshqarish: viloyat → tuman → maktab qo'shish, tahrirlash, o'chirish.
  *
  * Sahifa "Hududlar" kabi pog'onama-pog'ona ishlaydi (URL: ?level=region&id=8): har pog'onada
- * shu tugunning bolalari jadvali. Nomini bosish — ichkariga kirish.
+ * shu tugunning bolalari jadvali. Nomini bosish — ichkariga kirish. Qo'shish va tahrirlash — OrgForm:
+ * u yerda viloyat va tuman ham tanlanadi, shuning uchun maktabni istalgan pog'onadan turib qo'shsa bo'ladi.
  * Kim nima qila olishini server aytadi (can_manage) — tugmalar shunga qarab ko'rinadi;
  * baribir har so'rovda server qayta tekshiradi.
  */
@@ -37,8 +40,9 @@ export function OrgPage() {
   const text = kind ? ORG_TEXT[kind] : null;
   const canManage = !!list.data?.can_manage;
   const path = node.data?.path ?? [];
-  const regionId = path.find((p) => p.level === "region")?.id ?? null;
-  const districtId = path.find((p) => p.level === "district")?.id ?? null;
+  const nodeId = path.at(-1)?.id ?? null; // ochiq turgan viloyat yoki tuman (respublika — null)
+  const [fresh, setFresh] = useState<number | null>(null); // hozirgina saqlangan qator — jadvalda ajratiladi
+  const freshRow = useRef<HTMLTableRowElement>(null);
 
   usePageMeta({
     title: node.data ? (node.data.level === "republic" ? "Tuzilmani boshqarish" : node.data.name) : "Tuzilmani boshqarish",
@@ -47,17 +51,37 @@ export function OrgPage() {
 
   const items = useMemo(() => {
     const t = term.trim().toLowerCase();
-    const all = list.data?.items ?? [];
+    const all = [...(list.data?.items ?? [])].sort(byName);
     return t ? all.filter((x) => x.name.toLowerCase().includes(t) || x.code.toLowerCase().includes(t)) : all;
   }, [list.data, term]);
 
   const open = (x: OrgItem) => kind !== "school" && setParams({ level: kind!, id: String(x.id) });
-  const done = (msg: string) => {
-    setForm(null);
+  const removed = (msg: string) => {
     setRemoving(null);
     list.reload();
     showToast(msg);
   };
+  const saved = (r: OrgSaved) => {
+    const here = r.kind === kind && r.parentId === nodeId;
+    if (here) {
+      setTerm(""); // qidiruv yangi qatorni yashirib qo'ymasin
+      setFresh(r.id);
+    }
+    list.reload();
+    if (r.close) {
+      setForm(null);
+      showToast(here || !r.parentName ? r.message : `${r.message} — ${r.parentName}`);
+    }
+  };
+
+  // Saqlangan qator jadvalda paydo bo'lgach — ko'rinadigan joyga olib kelamiz, belgi 4 soniyadan keyin o'chadi
+  const freshShown = fresh !== null && items.some((x) => x.id === fresh);
+  useEffect(() => {
+    if (!freshShown) return;
+    freshRow.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const t = window.setTimeout(() => setFresh(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [freshShown, fresh]);
 
   if (list.data && !kind) {
     return (
@@ -72,8 +96,8 @@ export function OrgPage() {
       <div className="page-head">
         <p>
           {kind === "region" && "Viloyatlar ro'yxati. Viloyatni bosing — uning tumanlari ochiladi."}
-          {kind === "district" && "Tumanlar. Tumanni bosing — maktablari ochiladi. Tuman kodiga SOATO kodini yozsangiz, xaritada chegarasi avtomatik topiladi."}
-          {kind === "school" && "Maktablar. Joylashuvni xaritada belgilash mumkin; maktabni boshqa tumanga ko'chirsangiz, kompyuterlari ham birga o'tadi."}
+          {kind === "district" && "Tumanlar ro'yxati. Tumanni bosing — uning maktablari ochiladi."}
+          {kind === "school" && "Maktablar ro'yxati. Maktabni boshqa tumanga ko'chirsangiz, kompyuterlari ham birga o'tadi."}
           {!canManage && list.data && " Sizda faqat ko'rish huquqi bor."}
         </p>
       </div>
@@ -84,17 +108,43 @@ export function OrgPage() {
         error={list.error}
         actions={
           <>
-            <input type="search" placeholder="Nomi yoki kodi…" value={term} onChange={(e) => setTerm(e.target.value)} aria-label="Qidirish" className="org-search" />
+            <input
+              type="search"
+              placeholder="Nomi yoki kodi…"
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+              aria-label="Qidirish"
+              className="org-search"
+            />
             {canManage && text && (
               <button className="btn" onClick={() => setForm({ item: null })}>
-                <Ic name="plus" size="s" /> {text.add}
+                <Ic name="plus" size="s" /> Qo'shish
               </button>
             )}
           </>
         }
       >
-        {items.length === 0 ? (
-          <p className="muted empty">{term ? "Hech narsa topilmadi" : `Hali ${text?.one ?? ""} qo'shilmagan`}</p>
+        {items.length === 0 && term ? (
+          <p className="muted empty">«{term}» bo'yicha hech narsa topilmadi</p>
+        ) : items.length === 0 && text ? (
+          <div className="empty-state">
+            <span className="empty-state__icon">
+              <Ic name={kind === "school" ? "school" : kind === "district" ? "pin" : "map"} />
+            </span>
+            <h3>Hali {text.one} qo'shilmagan</h3>
+            {canManage && (
+              <>
+                <p className="muted">
+                  {kind === "school"
+                    ? "Maktab raqamini yozing — nomi va kodi taklif qilinadi."
+                    : `Rasmiy ro'yxatdan tanlang — ${kind === "district" ? "SOATO kodi" : "kodi"} o'zi to'ladi.`}
+                </p>
+                <button className="btn" onClick={() => setForm({ item: null })}>
+                  <Ic name="plus" size="s" /> {text.add}
+                </button>
+              </>
+            )}
+          </div>
         ) : (
           <div className="table-wrap">
             <table className="table org-table">
@@ -112,7 +162,12 @@ export function OrgPage() {
               </thead>
               <tbody>
                 {items.map((x) => (
-                  <tr key={x.id} className={kind !== "school" ? "is-clickable" : undefined} onClick={() => open(x)}>
+                  <tr
+                    key={x.id}
+                    ref={x.id === fresh ? freshRow : undefined}
+                    className={[kind !== "school" ? "is-clickable" : "", x.id === fresh ? "is-fresh" : ""].filter(Boolean).join(" ") || undefined}
+                    onClick={() => open(x)}
+                  >
                     <td>
                       {kind === "school" ? (
                         <Link to={`/explore${qs({ level: "school", id: x.id })}`} onClick={(e) => e.stopPropagation()}>
@@ -129,7 +184,11 @@ export function OrgPage() {
                     {kind !== "school" && <td className="num">{fmtNumber(x.schools)}</td>}
                     {kind === "school" && (
                       <td>
-                        <Link to={`/map${qs({ level: "school", id: x.id })}`} onClick={(e) => e.stopPropagation()} className={x.latitude != null ? "chip chip--success" : "chip"}>
+                        <Link
+                          to={`/map${qs({ level: "school", id: x.id })}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className={x.latitude != null ? "chip chip--success" : "chip"}
+                        >
                           <Ic name="map" size="xs" /> {x.latitude != null ? "Belgilangan" : "Belgilanmagan"}
                         </Link>
                       </td>
@@ -159,146 +218,17 @@ export function OrgPage() {
           kind={kind}
           item={form.item}
           user={user}
-          parentId={kind === "district" ? regionId : kind === "school" ? districtId : null}
-          regionId={regionId}
-          onClose={() => setForm(null)}
-          onDone={done}
+          path={path}
+          onClose={() => {
+            setForm(null);
+            list.reload();
+          }}
+          onSaved={saved}
         />
       )}
-      {removing && kind && <ConfirmDelete kind={kind} item={removing} onClose={() => setRemoving(null)} onDone={done} />}
+      {removing && kind && <ConfirmDelete kind={kind} item={removing} onClose={() => setRemoving(null)} onDone={removed} />}
       {toast}
     </>
-  );
-}
-
-// ---------------------------------------------------------------- qo'shish / tahrirlash
-
-function OrgForm(props: { kind: OrgKind; item: OrgItem | null; user: User; parentId: number | null; regionId: number | null; onClose: () => void; onDone: (msg: string) => void }) {
-  const { kind, item, user, parentId, regionId, onClose, onDone } = props;
-  const text = ORG_TEXT[kind];
-  const [name, setName] = useState(item?.name ?? "");
-  const [code, setCode] = useState(item?.code ?? "");
-  const [parent, setParent] = useState<number | null>(item ? (kind === "district" ? (item.region_id ?? parentId) : (item.district_id ?? parentId)) : parentId);
-  const [lat, setLat] = useState("");
-  const [lon, setLon] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  // Ko'chirish uchun ro'yxat: tumanni boshqa viloyatga — faqat respublika admini;
-  // maktabni shu viloyatning boshqa tumaniga — respublika va viloyat admini (tuman admini o'z tumanida qoladi).
-  const canMove = kind === "district" ? user.role === "republic" : kind === "school" ? user.role === "republic" || user.role === "region" : false;
-  const parents = useApi<OrgChildren>(canMove ? (kind === "district" ? orgChildrenPath("republic") : orgChildrenPath("region", regionId)) : null);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const body: OrgInput = { code: code.trim(), name: name.trim() };
-    if (kind === "district") body.region_id = parent ?? undefined;
-    if (kind === "school") body.district_id = parent ?? undefined;
-    if (kind === "school" && !item && (lat.trim() || lon.trim())) {
-      const la = Number(lat.replace(",", "."));
-      const lo = Number(lon.replace(",", "."));
-      if (!Number.isFinite(la) || !Number.isFinite(lo) || !lat.trim() || !lon.trim()) {
-        setError("Kenglik va uzunlik ikkalasi ham son bo'lishi kerak (masalan 41,3111 va 69,2797)");
-        return;
-      }
-      body.latitude = la;
-      body.longitude = lo;
-    }
-    setSaving(true);
-    try {
-      if (item) {
-        const r = await updateOrg(kind, item.id, body);
-        onDone(r.moved_devices ? `Saqlandi. ${fmtNumber(r.moved_devices)} ta kompyuter ham ko'chirildi` : "Saqlandi");
-      } else {
-        await createOrg(kind, body);
-        onDone(`${capital(text.one)} qo'shildi`);
-      }
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const moving = item && parent !== (kind === "district" ? item.region_id : item.district_id);
-
-  return (
-    <Sheet
-      title={item ? `${capital(text.one)}ni tahrirlash` : text.add}
-      onClose={onClose}
-      footer={
-        <>
-          <button type="submit" form="org-form" className="btn" disabled={saving}>
-            {saving ? "Saqlanmoqda…" : item ? "Saqlash" : "Qo'shish"}
-          </button>
-          <button type="button" className="btn-ghost" onClick={onClose}>
-            Bekor qilish
-          </button>
-        </>
-      }
-    >
-      <form id="org-form" className="org-form" onSubmit={submit}>
-        <label className="field">
-          <span>Nomi</span>
-          <input
-            required
-            minLength={2}
-            maxLength={200}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={kind === "region" ? "Andijon viloyati" : kind === "district" ? "Asaka tumani" : "1-son umumta'lim maktabi"}
-            autoFocus
-          />
-        </label>
-        <label className="field">
-          <span>Kod</span>
-          <input required pattern={text.codePattern} value={code} onChange={(e) => setCode(e.target.value)} className="mono" />
-          <small className="muted">{text.codeHint}</small>
-        </label>
-
-        {canMove && (
-          <label className="field">
-            <span>{kind === "district" ? "Viloyat" : "Tuman"}</span>
-            <select value={parent ?? ""} onChange={(e) => setParent(Number(e.target.value))} required>
-              {!parents.data && parent !== null && <option value={parent}>…</option>}
-              {parents.data?.items.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            {moving && (
-              <small className="org-warn">
-                <Ic name="alert" size="xs" /> {kind === "district" ? "Tuman" : "Maktab"} boshqa joyga ko'chiriladi
-                {item.devices ? ` — ${fmtNumber(item.devices)} ta kompyuter ham birga o'tadi` : ""}.
-              </small>
-            )}
-          </label>
-        )}
-
-        {kind === "school" && !item && (
-          <fieldset className="org-loc">
-            <legend>Joylashuv (ixtiyoriy)</legend>
-            <label className="field">
-              <span>Kenglik</span>
-              <input inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="41,3111" />
-            </label>
-            <label className="field">
-              <span>Uzunlik</span>
-              <input inputMode="decimal" value={lon} onChange={(e) => setLon(e.target.value)} placeholder="69,2797" />
-            </label>
-            <small className="muted">Keyin xaritada nuqtani bosib ham belgilash mumkin.</small>
-          </fieldset>
-        )}
-
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-      </form>
-    </Sheet>
   );
 }
 
@@ -349,7 +279,8 @@ function ConfirmDelete({ kind, item, onClose, onDone }: { kind: OrgKind; item: O
       </p>
       {inside.length > 0 && (
         <p className="org-warn">
-          <Ic name="alert" size="xs" /> Ichida {inside.join(", ")} bor. Avval ularni boshqa joyga ko'chiring yoki o'chiring — shundan keyingina o'chirish mumkin.
+          <Ic name="alert" size="xs" /> Ichida {inside.join(", ")} bor. Avval ularni boshqa joyga ko'chiring yoki o'chiring — shundan keyingina o'chirish
+          mumkin.
         </p>
       )}
       {error && (

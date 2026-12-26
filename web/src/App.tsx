@@ -1,4 +1,7 @@
+import type { ReactElement } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+import type { User } from "./api/types";
+import { canOpen, homePath } from "./auth/access";
 import { useAuth } from "./auth/AuthContext";
 import { PageMetaProvider } from "./components/PageMeta";
 import { Shell } from "./components/Shell";
@@ -17,7 +20,10 @@ import { LoginPage } from "./pages/LoginPage";
 import { CommandPage } from "./pages/CommandPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { SchoolsPage } from "./pages/SchoolsPage";
+import { NoAccessPage } from "./pages/NoAccessPage";
+import { RolesPage } from "./pages/RolesPage";
 import { UpdatesPage } from "./pages/UpdatesPage";
+import { UsersPage } from "./pages/UsersPage";
 
 export function App() {
   const { user, loading } = useAuth();
@@ -38,19 +44,22 @@ export function App() {
         <PageMetaProvider>
           <Routes>
             <Route element={<Shell />}>
-              <Route index element={<OverviewPage />} />
-              <Route path="command" element={<CommandPage />} />
-              <Route path="analytics" element={<AnalyticsPage />} />
-              <Route path="explore" element={<ExplorePage />} />
-              <Route path="map" element={<MapPage />} />
-              <Route path="districts" element={<DistrictsPage />} />
-              <Route path="schools" element={<SchoolsPage />} />
-              <Route path="org" element={<OrgPage />} />
-              <Route path="devices" element={<DevicesPage />} />
-              <Route path="devices/:id" element={<DevicePage />} />
-              <Route path="alerts" element={<AlertsPage />} />
-              <Route path="logs" element={<LogsPage />} />
-              {user.role === "republic" && <Route path="updates" element={<UpdatesPage />} />}
+              <Route index element={guard(user, "/", <OverviewPage />)} />
+              <Route path="command" element={guard(user, "/command", <CommandPage />)} />
+              <Route path="analytics" element={guard(user, "/analytics", <AnalyticsPage />)} />
+              <Route path="explore" element={guard(user, "/explore", <ExplorePage />)} />
+              <Route path="map" element={guard(user, "/map", <MapPage />)} />
+              <Route path="districts" element={guard(user, "/districts", <DistrictsPage />)} />
+              <Route path="schools" element={guard(user, "/schools", <SchoolsPage />)} />
+              <Route path="org" element={guard(user, "/org", <OrgPage />)} />
+              <Route path="devices" element={guard(user, "/devices", <DevicesPage />)} />
+              <Route path="devices/:id" element={guard(user, "/devices", <DevicePage />)} />
+              <Route path="alerts" element={guard(user, "/alerts", <AlertsPage />)} />
+              <Route path="logs" element={guard(user, "/logs", <LogsPage />)} />
+              <Route path="updates" element={guard(user, "/updates", <UpdatesPage />)} />
+              <Route path="users" element={guard(user, "/users", <UsersPage />)} />
+              <Route path="roles" element={guard(user, "/roles", <RolesPage />)} />
+              <Route path="no-access" element={<NoAccessPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
@@ -58,4 +67,14 @@ export function App() {
       </TooltipProvider>
     </LiveStatusProvider>
   );
+}
+
+/**
+ * Sahifa ruxsat bilan: ruxsati yo'q foydalanuvchi o'zi ocha oladigan birinchi sahifaga
+ * (bosh sahifa ham yopiq bo'lsa) yoki "ruxsat yo'q" sahifasiga yo'naltiriladi.
+ */
+function guard(user: User, path: string, page: ReactElement): ReactElement {
+  if (canOpen(user, path)) return page;
+  const home = homePath(user);
+  return <Navigate to={home && home !== path ? home : "/no-access"} replace />;
 }

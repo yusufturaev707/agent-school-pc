@@ -9,7 +9,7 @@ const HOURS = [0, 6, 12, 18, 24];
 
 /**
  * Kompyuterning "kun xaritasi": har kun — bitta qator (00:00 → 24:00),
- * ichida yoniq / yoniq-aloqasiz / o'chiq bo'laklar. Kursorni bo'lak ustiga
+ * ichida yoniq / yoniq-aloqasiz / o'chiq / noma'lum bo'laklar. Kursorni bo'lak ustiga
  * olib borsangiz — aniq vaqt oralig'i va davomiyligi ko'rinadi.
  */
 export function Timeline({ segments, from, to }: { segments: Segment[]; from: Date; to: Date }) {

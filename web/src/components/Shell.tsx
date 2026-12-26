@@ -3,16 +3,17 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import { useAnalytics } from "../api/analytics";
 import { api, qs } from "../api/client";
 import type { DeviceRow, Level, Page } from "../api/types";
-import { useAuth, useUser } from "../auth/AuthContext";
+import { NET_LABEL, netMatch } from "../lib/network";
+import { canOpen, LEVEL_LABEL } from "../auth/access";
+import { useAuth, useCan, useUser } from "../auth/AuthContext";
 import { useLiveStatus } from "../hooks/LiveStatus";
 import { fmtNumber, isoDay } from "../lib/format";
 import { addDays } from "../lib/range";
 import { useTheme } from "../lib/theme";
 import { Ic, type IconName } from "./Icon";
 import { useCurrentPageMeta } from "./PageMeta";
+import { ChangePasswordSheet } from "./ChangePassword";
 import { StatusBadge } from "./Status";
-
-export const ROLE_LABEL: Record<Level, string> = { republic: "Respublika", region: "Viloyat", district: "Tuman", school: "Maktab" };
 
 /** "Tuzilma" bo'limi nomi foydalanuvchi darajasiga qarab: respublika -> Hududlar, viloyat -> Tumanlar ... */
 // "Tumanlar" va "Maktablar" endi alohida sahifalar — kesim sahifasi foydalanuvchi doirasi nomi bilan
@@ -33,8 +34,10 @@ interface NavItem {
 /** Ilova karkasi: chapda navigatsiya paneli (yig'iladi), tepada sarlavha, qidiruv va holat. */
 export function Shell() {
   const user = useUser();
+  const allowed = useCan();
   const { logout } = useAuth();
   const [theme, toggleTheme] = useTheme();
+  const [pwOpen, setPwOpen] = useState(false);
   // Tanlov saqlanmagan bo'lsa: tor ekranda (noutbuk) menyu yig'ilgan holatda boshlanadi
   const [rail, setRail] = useState(() => {
     const saved = localStorage.getItem(RAIL_KEY);
@@ -46,14 +49,18 @@ export function Shell() {
   const { version } = useLiveStatus();
 
   // Navigatsiyadagi raqamlar: kompyuterlar soni va oxirgi 30 kundagi hal qilinmagan ogohlantirishlar
+  // (yig'ma statistika — monitoring yoki tahlil ruxsati bilan; raqam faqat sahifa ochiq bo'lsa ko'rinadi)
   const [nonce, setNonce] = useState(0);
   useThrottledLive(version, () => setNonce((n) => n + 1));
   const counts = useAnalytics(
-    { metrics: ["devices", "online", "open_alerts"], from: isoDay(addDays(new Date(), -29)), to: isoDay(new Date()) },
+    allowed("dashboard.view", "analytics.view")
+      ? { metrics: ["devices", "online", "open_alerts"], from: isoDay(addDays(new Date(), -29)), to: isoDay(new Date()) }
+      : null,
     {},
     nonce,
   );
   const [total, online, openAlerts] = counts.data?.rows[0]?.values ?? [];
+  const alertsBadge = allowed("alerts.view") ? openAlerts : undefined;
 
   useEffect(() => setOpen(false), [location.pathname]); // sahifa almashganda mobil panel yopiladi
   const toggleRail = () =>
@@ -62,7 +69,7 @@ export function Shell() {
       return !r;
     });
 
-  const sections: { title: string; items: NavItem[] }[] = [
+  const allSections: { title: string; items: NavItem[] }[] = [
     {
       title: "Asosiy",
       items: [
@@ -75,24 +82,31 @@ export function Shell() {
       title: "Tuzilma",
       items: [
         { to: "/map", label: "Xarita", hint: "2D / 3D, maktablar", icon: "map" },
-        { to: "/explore", label: EXPLORE_LABEL[user.role], icon: user.role === "republic" ? "grid" : "school" },
-        // Tuman admini uchun "Tumanlar" — bitta qator, maktab admini uchun ikkalasi ham ma'nosiz
-        ...(user.role === "republic" || user.role === "region" ? [{ to: "/districts", label: "Tumanlar", hint: "Xaritada, reyting", icon: "pin" as IconName }] : []),
-        ...(user.role !== "school" ? [{ to: "/schools", label: "Maktablar", hint: "Xaritada, holati", icon: "school" as IconName }] : []),
+        { to: "/explore", label: EXPLORE_LABEL[user.level], icon: user.level === "republic" ? "grid" : "school" },
+        { to: "/districts", label: "Tumanlar", hint: "Xaritada, reyting", icon: "pin" },
+        { to: "/schools", label: "Maktablar", hint: "Xaritada, holati", icon: "school" },
         { to: "/devices", label: "Kompyuterlar", icon: "monitor", count: total ?? undefined },
-        // Maktab admini tuzilmani o'zgartira olmaydi — menyuda ko'rsatilmaydi
-        ...(user.role !== "school" ? [{ to: "/org", label: "Tuzilmani boshqarish", hint: "Viloyat, tuman, maktab qo'shish", icon: "edit" as IconName }] : []),
+        { to: "/org", label: "Tuzilmani boshqarish", hint: "Viloyat, tuman, maktab qo'shish", icon: "edit" },
       ],
     },
     {
       title: "Nazorat",
       items: [
-        { to: "/alerts", label: "Xavflar", hint: "Ogohlantirishlar, hal qilish", icon: "alert", badge: openAlerts ?? undefined },
+        { to: "/alerts", label: "Xavflar", hint: "Ogohlantirishlar, hal qilish", icon: "alert", badge: alertsBadge ?? undefined },
         { to: "/logs", label: "Loglar", hint: "Barcha hodisalar, jonli", icon: "terminal" },
-        ...(user.role === "republic" ? [{ to: "/updates", label: "Yangilanishlar", icon: "upload" as IconName }] : []),
+        { to: "/updates", label: "Yangilanishlar", icon: "upload" },
+      ],
+    },
+    {
+      title: "Kirish huquqlari",
+      items: [
+        { to: "/users", label: "Foydalanuvchilar", hint: "Qo'shish, rol berish, bloklash", icon: "users" },
+        { to: "/roles", label: "Rollar va ruxsatlar", hint: "Kim nima qila oladi", icon: "key" },
       ],
     },
   ];
+  // Menyuda faqat ochiladigan sahifalar (qaysi rol nimani ko'rishi — auth/access.ts)
+  const sections = allSections.map((sec) => ({ ...sec, items: sec.items.filter((it) => canOpen(user, it.to)) })).filter((sec) => sec.items.length > 0);
 
   const initials = (user.full_name || user.username)
     .split(/\s+/)
@@ -114,14 +128,21 @@ export function Shell() {
               <small>Kompyuterlar monitoringi</small>
             </span>
           </Link>
-          <button className="icon-btn drawer__toggle" onClick={toggleRail} title={rail ? "Panelni yoyish" : "Panelni yig'ish"} aria-label="Panelni yig'ish yoki yoyish">
+          <button
+            className="icon-btn drawer__toggle"
+            onClick={toggleRail}
+            title={rail ? "Panelni yoyish" : "Panelni yig'ish"}
+            aria-label="Panelni yig'ish yoki yoyish"
+          >
             <Ic name="menuFold" />
           </button>
         </div>
-        <Link to="/analytics" className="drawer__fab" title="Hisobot tuzish">
-          <Ic name="sparkles" />
-          <span>Hisobot tuzish</span>
-        </Link>
+        {canOpen(user, "/analytics") && (
+          <Link to="/analytics" className="drawer__fab" title="Hisobot tuzish">
+            <Ic name="sparkles" />
+            <span>Hisobot tuzish</span>
+          </Link>
+        )}
         <nav className="drawer__nav">
           {sections.map((s) => (
             <div key={s.title} className="drawer__nav">
@@ -156,15 +177,18 @@ export function Shell() {
             </span>
             <span className="drawer__label">Chiqish</span>
           </button>
-          <div className="drawer__profile">
+          <button className="drawer__profile" onClick={() => setPwOpen(true)} title="Profil: parolni almashtirish">
             <span className="avatar" aria-hidden="true">
               {initials}
             </span>
-            <div>
-              <b>{user.full_name || user.username}</b>
-              <div className="muted small">{ROLE_LABEL[user.role]} darajasi</div>
-            </div>
-          </div>
+            <span className="drawer__profile-text">
+              <span className="drawer__profile-name">{user.full_name || user.username}</span>
+              <span className="muted small">
+                {user.role.name} · {LEVEL_LABEL[user.level]}
+              </span>
+            </span>
+            <Ic name="key" size="s" />
+          </button>
         </div>
       </aside>
       {open && <div className="scrim" onClick={() => setOpen(false)} />}
@@ -190,10 +214,12 @@ export function Shell() {
           <GlobalSearch />
           <div className="appbar__actions">
             <LivePill online={online ?? undefined} />
-            <Link to="/alerts" className="icon-btn" title="Ogohlantirishlar" aria-label="Ogohlantirishlar">
-              <Ic name="bell" />
-              {!!openAlerts && <span className="icon-btn__dot" />}
-            </Link>
+            {canOpen(user, "/alerts") && (
+              <Link to="/alerts" className="icon-btn" title="Ogohlantirishlar" aria-label="Ogohlantirishlar">
+                <Ic name="bell" />
+                {!!alertsBadge && <span className="icon-btn__dot" />}
+              </Link>
+            )}
             <button className="icon-btn" onClick={toggleTheme} title={theme === "dark" ? "Yorug' mavzu" : "Qorong'i mavzu"} aria-label="Mavzuni almashtirish">
               <Ic name={theme === "dark" ? "sun" : "moon"} />
             </button>
@@ -205,6 +231,7 @@ export function Shell() {
           </div>
         </main>
       </div>
+      {pwOpen && <ChangePasswordSheet onClose={() => setPwOpen(false)} />}
     </div>
   );
 }
@@ -221,7 +248,9 @@ function LivePill({ online }: { online?: number }) {
   return (
     <span
       className={connected ? "live-pill" : "live-pill is-off"}
-      title={connected ? `Jonli yangilanish ishlayapti${online !== undefined ? ` · ${fmtNumber(online)} ta onlayn` : ""}` : "Jonli aloqa uzilgan — qayta ulanmoqda"}
+      title={
+        connected ? `Jonli yangilanish ishlayapti${online !== undefined ? ` · ${fmtNumber(online)} ta onlayn` : ""}` : "Jonli aloqa uzilgan — qayta ulanmoqda"
+      }
     >
       <span className="pulse" />
       {time}
@@ -269,6 +298,8 @@ const PAGES: { title: string; to: string; words: string }[] = [
   { title: "Xavflar (ogohlantirishlar)", to: "/alerts", words: "xavf ogohlantirish alert tamper hardware himoya hal qilish" },
   { title: "Loglar — hodisalar jurnali", to: "/logs", words: "log loglar hodisa jurnal event jonli xato agent" },
   { title: "Agent yangilanishlari", to: "/updates", words: "yangilanish versiya reliz rollout" },
+  { title: "Foydalanuvchilar", to: "/users", words: "foydalanuvchi foydalanuvchilar user login parol blok rol" },
+  { title: "Rollar va ruxsatlar", to: "/roles", words: "rol rollar ruxsat ruxsatlar huquq permission admin" },
 ];
 
 function GlobalSearch() {
@@ -294,10 +325,11 @@ function GlobalSearch() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Yozib bo'lgach 250ms dan keyin kompyuterlarni qidiradi
+  // Yozib bo'lgach 250ms dan keyin kompyuterlarni qidiradi (ro'yxatni ko'rish ruxsati bo'lsa)
+  const canDevices = canOpen(user, "/devices");
   useEffect(() => {
     const term = q.trim();
-    if (term.length < 2) {
+    if (term.length < 2 || !canDevices) {
       setDevices([]);
       return;
     }
@@ -313,17 +345,26 @@ function GlobalSearch() {
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [q]);
+  }, [q, canDevices]);
 
   const hits: SearchHit[] = useMemo(() => {
     const term = q.trim().toLowerCase();
     if (!term) return [];
-    const pages = PAGES.filter((p) => (p.to !== "/updates" || user.role === "republic") && (p.to !== "/org" || user.role !== "school") && (p.title.toLowerCase().includes(term) || p.words.includes(term))).map(
-      (p) => ({ key: p.to, title: p.title, sub: "Bo'lim", kind: "Sahifa", to: p.to }),
-    );
-    const devs = devices.map((d) => ({ key: d.id, title: d.hostname, sub: d.school_name, kind: "Kompyuter", to: `/devices/${d.id}`, device: d }));
+    const pages = PAGES.filter((p) => canOpen(user, p.to) && (p.title.toLowerCase().includes(term) || p.words.includes(term))).map((p) => ({
+      key: p.to,
+      title: p.title,
+      sub: "Bo'lim",
+      kind: "Sahifa",
+      to: p.to,
+    }));
+    const devs = devices.map((d) => {
+      // IP yoki MAC bo'yicha topilgan bo'lsa — nima mos kelgani ham ko'rinsin
+      const m = netMatch(d, q);
+      const sub = m ? `${d.school_name} · ${NET_LABEL[m]} ${d[m]}` : d.school_name;
+      return { key: d.id, title: d.hostname, sub, kind: "Kompyuter", to: `/devices/${d.id}`, device: d };
+    });
     return [...devs, ...pages];
-  }, [q, devices, user.role]);
+  }, [q, devices, user]);
 
   useEffect(() => setActive(0), [hits.length]);
 
@@ -363,7 +404,7 @@ function GlobalSearch() {
           onFocus={() => setFocused(true)}
           onBlur={() => window.setTimeout(() => setFocused(false), 150)}
           onKeyDown={onKeyDown}
-          placeholder="Kompyuter yoki bo'lim qidirish…"
+          placeholder={canDevices ? "Kompyuter, IP, MAC yoki bo'lim…" : "Bo'lim…"}
           aria-label="Qidiruv"
           role="combobox"
           aria-expanded={showMenu}

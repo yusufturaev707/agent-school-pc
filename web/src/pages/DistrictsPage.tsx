@@ -38,8 +38,8 @@ const splitParts = (d: { online: number; no_connection: number; offline: number 
 
 /** Foydalanuvchi doirasi — xaritaning boshlang'ich fokusi */
 function baseFocus(u: ReturnType<typeof useUser>): MapFocus {
-  if (u.role === "region") return { level: "region", id: u.region_id };
-  if (u.role === "district") return { level: "district", id: u.district_id };
+  if (u.level === "region") return { level: "region", id: u.region_id };
+  if (u.level === "district") return { level: "district", id: u.district_id };
   return { level: "republic" };
 }
 
@@ -58,7 +58,7 @@ export function DistrictsPage() {
     setParams(
       (p) => {
         const n = new URLSearchParams(p);
-        for (const [k, v] of Object.entries(patch)) (v ? n.set(k, v) : n.delete(k));
+        for (const [k, v] of Object.entries(patch)) v ? n.set(k, v) : n.delete(k);
         return n;
       },
       { replace: true },
@@ -118,9 +118,7 @@ export function DistrictsPage() {
   return (
     <>
       <div className="page-head">
-        <p>
-          Tumanlar va shaharlar: xaritada rang — tanlangan ko'rsatkich. Tumanni xaritada yoki jadvalda bosing — tafsiloti o'ngda.
-        </p>
+        <p>Tumanlar va shaharlar: xaritada rang — tanlangan ko'rsatkich. Tumanni xaritada yoki jadvalda bosing — tafsiloti o'ngda.</p>
         <nav className="pills" aria-label="Bog'liq bo'limlar">
           <Link className="pill" to={`/schools${qs({ region: region || undefined })}`}>
             Maktablar
@@ -138,7 +136,12 @@ export function DistrictsPage() {
         <Stat label="Onlayn" color={STATUS_META.online.color} value={stats.data ? fmtNumber(t.online) : "—"} sub={pctOf(t.online)} />
         <Stat label="Aloqa yo'q" color={STATUS_META.no_connection.color} value={stats.data ? fmtNumber(t.no_connection) : "—"} sub={pctOf(t.no_connection)} />
         <Stat label="O'chiq" color={STATUS_META.offline.color} value={stats.data ? fmtNumber(t.offline) : "—"} sub={pctOf(t.offline)} />
-        <Stat label="Xavflar" color="var(--status-critical)" value={stats.data ? fmtNumber(t.alerts) : "—"} sub={`${fmtNumber(t.alertDevices)} ta kompyuterda`} />
+        <Stat
+          label="Xavflar"
+          color="var(--status-critical)"
+          value={stats.data ? fmtNumber(t.alerts) : "—"}
+          sub={`${fmtNumber(t.alertDevices)} ta kompyuterda`}
+        />
       </section>
 
       <section className="card toolbar filterbar" aria-label="Filtrlar">
@@ -155,13 +158,30 @@ export function DistrictsPage() {
             </select>
           </label>
         )}
-        <Segmented value={metricKey} options={METRICS.map((m) => ({ key: m.key, label: m.label }))} onChange={(v) => set({ metric: v === "online_pct" ? null : v })} label="Xarita ko'rsatkichi" />
-        <Segmented small value={mode} options={[{ key: "2d", label: "2D" }, { key: "3d", label: "3D" }]} onChange={(v) => set({ mode: v === "3d" ? "3d" : null })} label="2D yoki 3D" />
+        <Segmented
+          value={metricKey}
+          options={METRICS.map((m) => ({ key: m.key, label: m.label }))}
+          onChange={(v) => set({ metric: v === "online_pct" ? null : v })}
+          label="Xarita ko'rsatkichi"
+        />
+        <Segmented
+          small
+          value={mode}
+          options={[
+            { key: "2d", label: "2D" },
+            { key: "3d", label: "3D" },
+          ]}
+          onChange={(v) => set({ mode: v === "3d" ? "3d" : null })}
+          label="2D yoki 3D"
+        />
       </section>
 
       <div className="layout-2">
         <div className="main-col">
-          <Card title={regionName ? `${regionName} · tumanlar` : "Tumanlar xaritasi"} subtitle="Tumanni bosing — tafsiloti o'ngda. Kattalashtirish: Ctrl + g'ildirak">
+          <Card
+            title={regionName ? `${regionName} · tumanlar` : "Tumanlar xaritasi"}
+            subtitle="Tumanni bosing — tafsiloti o'ngda. Kattalashtirish: Ctrl + g'ildirak"
+          >
             <Suspense fallback={<div className="geomap geomap--embed geomap--loading">Xarita yuklanmoqda…</div>}>
               <GeoMap
                 className="geomap--embed"
@@ -186,7 +206,7 @@ export function DistrictsPage() {
           {selected ? (
             <DistrictDetail d={selected} onClose={() => pick(null)} />
           ) : (
-            <Lowest items={items} title={regionName ?? (user.role === "republic" ? "Respublika" : "")} onPick={pick} loading={stats.loading && !stats.data} />
+            <Lowest items={items} title={regionName ?? (user.level === "republic" ? "Respublika" : "")} onPick={pick} loading={stats.loading && !stats.data} />
           )}
         </aside>
       </div>
@@ -209,8 +229,34 @@ export function DistrictsPage() {
               onClick={() =>
                 downloadCsv(
                   `tumanlar ${today}.csv`,
-                  ["ID", "Tuman", "Viloyat", "Maktablar", "Agentli maktablar", "Kompyuterlar", "Onlayn", "Aloqa yo'q", "O'chiq", "Buzuq", "Ochiq xavflar", "Onlayn %"],
-                  sorted.map((d) => [d.id, d.name, d.region_name, d.schools, d.schools_covered, d.devices, d.online, d.no_connection, d.offline, d.broken, d.open_alerts, share(d) ?? ""]),
+                  [
+                    "ID",
+                    "Tuman",
+                    "Viloyat",
+                    "Maktablar",
+                    "Agentli maktablar",
+                    "Kompyuterlar",
+                    "Onlayn",
+                    "Aloqa yo'q",
+                    "O'chiq",
+                    "Buzuq",
+                    "Ochiq xavflar",
+                    "Onlayn %",
+                  ],
+                  sorted.map((d) => [
+                    d.id,
+                    d.name,
+                    d.region_name,
+                    d.schools,
+                    d.schools_covered,
+                    d.devices,
+                    d.online,
+                    d.no_connection,
+                    d.offline,
+                    d.broken,
+                    d.open_alerts,
+                    share(d) ?? "",
+                  ]),
                 )
               }
             >
@@ -285,7 +331,13 @@ export function DistrictsPage() {
                     <td className="num">{d.open_alerts ? <span className="chip chip--error">{fmtNumber(d.open_alerts)}</span> : "0"}</td>
                     <td className="num">{ppd !== null ? ppd.toLocaleString("uz-UZ") : "—"}</td>
                     <td className="num">
-                      <Link className="icon-btn" to={`/schools${qs({ district: d.id })}`} onClick={(e) => e.stopPropagation()} aria-label={`${d.name} maktablari`} title="Maktablari">
+                      <Link
+                        className="icon-btn"
+                        to={`/schools${qs({ district: d.id })}`}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`${d.name} maktablari`}
+                        title="Maktablari"
+                      >
                         <Ic name="chevron" size="s" />
                       </Link>
                     </td>
@@ -365,7 +417,8 @@ function DistrictDetail({ d, onClose }: { d: DistrictStat; onClose: () => void }
       <div>
         <h3 className="detail__name">{d.name}</h3>
         <div className="muted small">
-          {fmtNumber(d.schools)} ta maktab{d.schools_covered < d.schools && ` (${fmtNumber(d.schools_covered)} tasida agent)`} · {fmtNumber(d.devices)} ta kompyuter
+          {fmtNumber(d.schools)} ta maktab{d.schools_covered < d.schools && ` (${fmtNumber(d.schools_covered)} tasida agent)`} · {fmtNumber(d.devices)} ta
+          kompyuter
         </div>
       </div>
       <div>

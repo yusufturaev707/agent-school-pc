@@ -4,6 +4,7 @@ import { useAnalytics, useCatalog } from "../api/analytics";
 import { qs } from "../api/client";
 import { type GeoDevice, fetchGeoDevices, saveSchoolLocation } from "../api/geo";
 import type { Level, NodeInfo } from "../api/types";
+import { useCan } from "../auth/AuthContext";
 import { SplitBar } from "../components/charts/SplitBar";
 import { Ic } from "../components/Icon";
 import type { MapInfo, MapLayers, MapSelection } from "../components/map/GeoMap";
@@ -39,6 +40,7 @@ export function MapPage() {
   const [params, setParams] = useSearchParams();
   const [range, setRange] = useRange("7d");
   const catalog = useCatalog();
+  const canLocate = useCan()("schools.location");
   const [toast, showToast] = useToast();
 
   const level = (params.get("level") as Level) || "republic";
@@ -52,7 +54,7 @@ export function MapPage() {
     setParams(
       (p) => {
         const n = new URLSearchParams(p);
-        for (const [k, v] of Object.entries(patch)) (v === null ? n.delete(k) : n.set(k, v));
+        for (const [k, v] of Object.entries(patch)) v === null ? n.delete(k) : n.set(k, v);
         return n;
       },
       { replace: true },
@@ -74,7 +76,10 @@ export function MapPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [info, setInfo] = useState<MapInfo | null>(null);
   const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 900);
-  useReloadOnLive(useCallback(() => setReloadKey((k) => k + 1), []), 30_000);
+  useReloadOnLive(
+    useCallback(() => setReloadKey((k) => k + 1), []),
+    30_000,
+  );
 
   const onSelect = (s: MapSelection | null) => {
     setPicking(null);
@@ -126,7 +131,13 @@ export function MapPage() {
         />
       </Suspense>
 
-      <button className="map-fab icon-btn" onClick={() => setPanelOpen((o) => !o)} aria-expanded={panelOpen} aria-label="Xarita sozlamalari" title="Xarita sozlamalari">
+      <button
+        className="map-fab icon-btn"
+        onClick={() => setPanelOpen((o) => !o)}
+        aria-expanded={panelOpen}
+        aria-label="Xarita sozlamalari"
+        title="Xarita sozlamalari"
+      >
         <Ic name={panelOpen ? "close" : "layers"} />
       </button>
 
@@ -165,7 +176,11 @@ export function MapPage() {
 
           <div className="field">
             <span>Davr</span>
-            {source?.snapshot ? <p className="muted small">Bu ko'rsatkich — hozirgi holat (davr ta'sir qilmaydi)</p> : <RangePicker value={range.key} onChange={setRange} />}
+            {source?.snapshot ? (
+              <p className="muted small">Bu ko'rsatkich — hozirgi holat (davr ta'sir qilmaydi)</p>
+            ) : (
+              <RangePicker value={range.key} onChange={setRange} />
+            )}
           </div>
 
           <div className="field">
@@ -202,8 +217,8 @@ export function MapPage() {
             <div className="map-note">
               {info.approx > 0 && (
                 <p>
-                  <Ic name="alert" size="xs" /> {fmtNumber(info.approx)} ta maktabning joylashuvi kiritilmagan — tuman markazi atrofida taxminiy ko'rsatildi. Maktabni bosing va
-                  "Joylashuvni belgilash"ni tanlang.
+                  <Ic name="alert" size="xs" /> {fmtNumber(info.approx)} ta maktabning joylashuvi kiritilmagan — tuman markazi atrofida taxminiy ko'rsatildi.
+                  {canLocate ? ' Maktabni bosing va "Joylashuvni belgilash"ni tanlang.' : ""}
                 </p>
               )}
               {info.unmatched.length > 0 && (
@@ -273,6 +288,7 @@ function MapDetail({
   onSelectDevice: (d: GeoDevice) => void;
   reloadKey: number;
 }) {
+  const canLocate = useCan()("schools.location");
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -290,7 +306,10 @@ function MapDetail({
     if (schoolId === null) return;
     let alive = true;
     setDevs(null);
-    fetchGeoDevices([schoolId]).then((d) => alive && setDevs(d), () => alive && setDevs([]));
+    fetchGeoDevices([schoolId]).then(
+      (d) => alive && setDevs(d),
+      () => alive && setDevs([]),
+    );
     return () => {
       alive = false;
     };
@@ -315,11 +334,23 @@ function MapDetail({
         <div className={stats.loading ? "map-detail__body is-loading" : "map-detail__body"}>
           <div className="stat-strip stat-strip--2">
             <Stat label="Kompyuterlar" value={fmtNumber(num(0))} sub={num(4) ? `${fmtNumber(num(4))} tasi nosoz` : undefined} />
-            <Stat label="Onlayn" value={fmtNumber(num(1))} color={STATUS_META.online.color} sub={num(0) ? fmtUnit((num(1) / num(0)) * 100, "percent") : undefined} />
+            <Stat
+              label="Onlayn"
+              value={fmtNumber(num(1))}
+              color={STATUS_META.online.color}
+              sub={num(0) ? fmtUnit((num(1) / num(0)) * 100, "percent") : undefined}
+            />
             <Stat label="Aloqa yo'q" value={fmtNumber(num(2))} color={STATUS_META.no_connection.color} />
             <Stat label="O'chiq" value={fmtNumber(num(3))} color={STATUS_META.offline.color} />
           </div>
-          <SplitBar parts={(["online", "no_connection", "offline"] as const).map((s, i) => ({ key: s, label: STATUS_META[s].label, value: num(i + 1), color: STATUS_META[s].color }))} />
+          <SplitBar
+            parts={(["online", "no_connection", "offline"] as const).map((s, i) => ({
+              key: s,
+              label: STATUS_META[s].label,
+              value: num(i + 1),
+              color: STATUS_META[s].color,
+            }))}
+          />
           <p className="muted small">Ochiq ogohlantirishlar: {fmtNumber(num(5))}</p>
           <div className="map-detail__actions">
             <Link className="btn btn-tonal btn-sm" to={`/explore${qs({ level: area.level, id: area.id })}`}>
@@ -335,7 +366,11 @@ function MapDetail({
       {sel.kind === "school" && (
         <div className="map-detail__body">
           <div className="stat-strip stat-strip--2">
-            <Stat label="Kompyuterlar" value={fmtNumber(sel.school.devices)} sub={sel.school.broken ? `${fmtNumber(sel.school.broken)} tasi nosoz` : undefined} />
+            <Stat
+              label="Kompyuterlar"
+              value={fmtNumber(sel.school.devices)}
+              sub={sel.school.broken ? `${fmtNumber(sel.school.broken)} tasi nosoz` : undefined}
+            />
             <Stat label="Onlayn" value={fmtNumber(sel.school.online)} color={STATUS_META.online.color} />
             <Stat label="Aloqa yo'q" value={fmtNumber(sel.school.no_connection)} color={STATUS_META.no_connection.color} />
             <Stat label="O'chiq" value={fmtNumber(sel.school.offline)} color={STATUS_META.offline.color} />
@@ -351,10 +386,12 @@ function MapDetail({
             )}
           </div>
           <div className="map-detail__actions">
-            <button className="btn btn-tonal btn-sm" onClick={() => onPick(sel.school.id)}>
-              <Ic name="map" size="xs" /> {sel.approx ? "Joylashuvni belgilash" : "Joylashuvni o'zgartirish"}
-            </button>
-            {!sel.approx && (
+            {canLocate && (
+              <button className="btn btn-tonal btn-sm" onClick={() => onPick(sel.school.id)}>
+                <Ic name="map" size="xs" /> {sel.approx ? "Joylashuvni belgilash" : "Joylashuvni o'zgartirish"}
+              </button>
+            )}
+            {canLocate && !sel.approx && (
               <button className="text-btn" onClick={() => onClearLocation(sel.school.id)}>
                 O'chirish
               </button>

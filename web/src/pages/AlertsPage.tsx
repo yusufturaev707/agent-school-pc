@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAnalytics } from "../api/analytics";
 import { api, qs, qsMulti } from "../api/client";
 import type { AlertItem, AlertList, AlertSeverity, AlertSummary } from "../api/types";
+import { useCan } from "../auth/AuthContext";
 import { AlertKinds } from "../components/AlertKinds";
 import { Card } from "../components/Card";
 import { BarList } from "../components/charts/BarList";
@@ -45,6 +46,9 @@ const BY_CHILD: Record<string, string> = { region: "Viloyatlar bo'yicha", distri
 export function AlertsPage() {
   usePageMeta({ title: "Xavflar", crumbs: [{ label: "Nazorat" }] });
   const navigate = useNavigate();
+  const allowed = useCan();
+  // Kunlik dinamika yig'ma tahlil so'rovi bilan quriladi — monitoring yoki tahlil ruxsati kerak
+  const canTrend = allowed("dashboard.view", "analytics.view");
   const [toast, showToast] = useToast();
   const [params, setParams] = useSearchParams();
   const status = (STATUSES.some((s) => s.key === params.get("status")) ? params.get("status") : "open") as StatusKey;
@@ -219,23 +223,45 @@ export function AlertsPage() {
         {s?.child_level && !area ? (
           <Card
             title={BY_CHILD[s.child_level]}
-            subtitle={s.child_level === "region" ? "Tanlangan filtrlar bo'yicha · hududni bosing — faqat o'sha hudud" : "Eng ko'p xavfli 10 tasi · bosing — faqat o'sha"}
+            subtitle={
+              s.child_level === "region" ? "Tanlangan filtrlar bo'yicha · hududni bosing — faqat o'sha hudud" : "Eng ko'p xavfli 10 tasi · bosing — faqat o'sha"
+            }
             loading={summary.loading && !s}
             error={summary.error}
             empty={s.by_child.length === 0}
           >
             {s.child_level === "region" ? (
-              <RegionMap data={s.by_child.map((c) => ({ code: c.code ?? "", id: String(c.id), name: c.name, value: c.alerts }))} format={fmtNumber} onSelect={(id) => setParam("area", id)} />
+              <RegionMap
+                data={s.by_child.map((c) => ({ code: c.code ?? "", id: String(c.id), name: c.name, value: c.alerts }))}
+                format={fmtNumber}
+                onSelect={(id) => setParam("area", id)}
+              />
             ) : (
-              <BarList items={s.by_child.slice(0, 10).map((c) => ({ key: String(c.id), label: c.name, value: c.alerts }))} format={fmtNumber} onSelect={(id) => setParam("area", id)} />
+              <BarList
+                items={s.by_child.slice(0, 10).map((c) => ({ key: String(c.id), label: c.name, value: c.alerts }))}
+                format={fmtNumber}
+                onSelect={(id) => setParam("area", id)}
+              />
             )}
           </Card>
         ) : (
-          <Card title="Eng ko'p xavf — maktablar" subtitle="Tanlangan filtrlar bo'yicha · 5 tasi" loading={summary.loading && !s} error={summary.error} empty={!s?.top_schools.length}>
+          <Card
+            title="Eng ko'p xavf — maktablar"
+            subtitle="Tanlangan filtrlar bo'yicha · 5 tasi"
+            loading={summary.loading && !s}
+            error={summary.error}
+            empty={!s?.top_schools.length}
+          >
             <TopSchools items={s?.top_schools ?? []} />
           </Card>
         )}
-        <Card title="Turlari bo'yicha" subtitle="Tanlangan filtrlar bo'yicha · eng ko'pi birinchi" loading={summary.loading && !s} error={summary.error} empty={!s?.by_kind.length}>
+        <Card
+          title="Turlari bo'yicha"
+          subtitle="Tanlangan filtrlar bo'yicha · eng ko'pi birinchi"
+          loading={summary.loading && !s}
+          error={summary.error}
+          empty={!s?.by_kind.length}
+        >
           {s && <AlertKinds items={s.by_kind} />}
         </Card>
       </div>
@@ -333,16 +359,29 @@ export function AlertsPage() {
 
       {s?.child_level && !area ? (
         <div className="grid-2">
-          <AlertTrend />
-          <Card title="Eng ko'p xavf — maktablar" subtitle="Tanlangan filtrlar bo'yicha · 5 tasi" loading={summary.loading && !s} error={summary.error} empty={!s.top_schools.length}>
+          {canTrend && <AlertTrend />}
+          <Card
+            title="Eng ko'p xavf — maktablar"
+            subtitle="Tanlangan filtrlar bo'yicha · 5 tasi"
+            loading={summary.loading && !s}
+            error={summary.error}
+            empty={!s.top_schools.length}
+          >
             <TopSchools items={s.top_schools} />
           </Card>
         </div>
       ) : (
-        <AlertTrend />
+        canTrend && <AlertTrend />
       )}
 
-      {chosen && <AlertSheet a={chosen} onClose={() => setChosen(null)} onResolve={resolve} onOpenSchool={(id) => navigate(`/explore${qs({ level: "school", id })}`)} />}
+      {chosen && (
+        <AlertSheet
+          a={chosen}
+          onClose={() => setChosen(null)}
+          onResolve={allowed("alerts.resolve") ? resolve : undefined}
+          onOpenSchool={(id) => navigate(`/explore${qs({ level: "school", id })}`)}
+        />
+      )}
       {toast}
     </>
   );
@@ -441,7 +480,17 @@ function partText(p: HwPart | undefined): string {
 }
 
 /** Ogohlantirish tafsiloti: nima bo'ldi, qayerda, va "hal qilindi" tugmasi. */
-function AlertSheet({ a, onClose, onResolve, onOpenSchool }: { a: AlertItem; onClose: () => void; onResolve: (a: AlertItem) => void; onOpenSchool: (id: number) => void }) {
+function AlertSheet({
+  a,
+  onClose,
+  onResolve,
+  onOpenSchool,
+}: {
+  a: AlertItem;
+  onClose: () => void;
+  onResolve?: (a: AlertItem) => void;
+  onOpenSchool: (id: number) => void;
+}) {
   const d = a.details ?? {};
   const str = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : "");
   return (
@@ -456,7 +505,7 @@ function AlertSheet({ a, onClose, onResolve, onOpenSchool }: { a: AlertItem; onC
       onClose={onClose}
       footer={
         <>
-          {!a.resolved_at && (
+          {!a.resolved_at && onResolve && (
             <button className="btn" onClick={() => onResolve(a)}>
               <Ic name="check" size="xs" /> Hal qilindi
             </button>

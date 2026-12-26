@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 
 // Dev rejimida /api va /ws so'rovlari Go serverga yo'naltiriladi — CORS sozlash shart emas.
 // Production'da nginx shu ishni qiladi (bitta domen).
-const target = process.env.API_URL ?? "http://localhost:8080";
+const target = process.env.API_URL ?? "http://localhost:5008";
 
 // Brauzer sahifani yangilaganda yoki Go server qayta ishga tushganda WebSocket proksi
 // "ECONNRESET / ECONNABORTED / EPIPE" deb yozadi — bu xato emas (ulanish shunchaki yopildi,

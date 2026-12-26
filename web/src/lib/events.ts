@@ -12,6 +12,7 @@ export const REASON_LABEL: Record<string, string> = {
   connect: "serverga ulandi",
   heartbeat: "signal qayta keldi",
   shutdown: "kompyuter o'chirildi",
+  sleep: "kompyuter uyquga ketdi",
   agent_stop: "agent to'xtatildi",
   disconnect: "ulanish uzildi",
   timeout: "signal kelmay qoldi",
@@ -25,6 +26,7 @@ export function describeEvent(e: EventItem): { title: string; detail: string; ic
     return { title: ALERT_LABEL[e.kind] ?? e.kind, detail: CATEGORY_LABEL[e.category ?? ""] ?? e.category ?? "", icon: "alert" };
   }
   if (e.type === "log") return { title: e.message || "Agent logi", detail: `Agent logi · ${e.kind}`, icon: "bell" };
+  if (e.kind === "offline" && e.message === "sleep") return { title: "Uyqu rejimiga o'tdi", detail: REASON_LABEL.sleep, icon: "moon" };
   const icon: IconName = e.kind === "online" ? "wifi" : e.kind === "offline" ? "power" : "wifiOff";
   return { title: STATUS_TITLE[e.kind] ?? e.kind, detail: REASON_LABEL[e.message ?? ""] ?? e.message ?? "", icon };
 }
