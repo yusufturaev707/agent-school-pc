@@ -361,7 +361,7 @@ func buildInsights(level, child auth.Level, totals cmdNode, children []cmdNode, 
 		if wp := worst.onlinePct(); wp < avg-5 || wp < 60 {
 			text := fmt.Sprintf("Kompyuterlarning faqat %s foizi onlayn (%s). ", fmtPct(wp), avgText)
 			if worst.NoConnection >= worst.Offline {
-				text += fmt.Sprintf("Asosiy sabab: %s ta kompyuter yoniq, lekin serverga signal yubormayapti (internet yoki agent).", fmtInt(worst.NoConnection))
+				text += fmt.Sprintf("Asosiy sabab: %s ta kompyuter bilan aloqa yo'q (internet uzilgan, tok o'chgan yoki agent to'xtagan).", fmtInt(worst.NoConnection))
 			} else {
 				text += fmt.Sprintf("Asosiy sabab: %s ta kompyuter o'chiq.", fmtInt(worst.Offline))
 			}

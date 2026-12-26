@@ -43,6 +43,11 @@ type deviceRow struct {
 	DiskType  string `json:"disk_type"`
 	DiskGB    *int32 `json:"disk_gb"`
 	HasCamera *bool  `json:"has_camera"`
+
+	// Tarmoq: faol karta (agent yuboradi) va server ko'rgan tashqi manzil. null — hali aniqlanmagan.
+	LocalIP  *string `json:"local_ip"`
+	PublicIP *string `json:"public_ip"`
+	MAC      *string `json:"mac"`
 }
 
 // Saralash: URL qiymati -> ORDER BY (oxirida har doim id — sahifalar barqaror bo'lsin).
@@ -54,6 +59,7 @@ var deviceSorts = map[string]string{
 	"cpu":       "hp.cpu_vendor NULLS LAST, hp.cpu_gen_sort DESC NULLS LAST, hp.cpu_model",
 	"ram":       "hp.ram_gb DESC NULLS LAST",
 	"disk":      "hp.disk_gb DESC NULLS LAST",
+	"ip":        "d.local_ip::inet NULLS LAST",
 }
 
 const (
@@ -108,7 +114,7 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, u auth.User
 	}
 	order, ok := deviceSorts[r.URL.Query().Get("sort")]
 	if !ok {
-		return errInvalid("sort: school | hostname | last_seen | cpu | ram | disk")
+		return errInvalid("sort: school | hostname | last_seen | cpu | ram | disk | ip")
 	}
 
 	where, args := f.DeviceSQL()
@@ -128,7 +134,8 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, u auth.User
 	rows, err := s.Pool.Query(ctx, `SELECT d.id, d.hostname, d.os::text, d.os_version, d.agent_version, d.condition::text,
 		d.status::text, d.last_seen_at, sc.id, sc.name, ds.name, r.name, sc.latitude, sc.longitude,
 		coalesce(hp.cpu_vendor, ''), coalesce(hp.cpu_gen, ''), coalesce(hp.cpu_model, ''), coalesce(hp.gpu_model, ''),
-		coalesce(hp.gpu_type, ''), hp.ram_gb, coalesce(hp.ram_type, ''), coalesce(hp.disk_type, ''), hp.disk_gb, hp.has_camera
+		coalesce(hp.gpu_type, ''), hp.ram_gb, coalesce(hp.ram_type, ''), coalesce(hp.disk_type, ''), hp.disk_gb, hp.has_camera,
+		d.local_ip, d.public_ip, d.mac
 		`+from+`
 		ORDER BY `+order+`, d.id
 		LIMIT `+strconv.Itoa(pageSize)+` OFFSET `+strconv.Itoa((page-1)*pageSize), args...)
@@ -139,7 +146,8 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, u auth.User
 		var d deviceRow
 		err := row.Scan(&d.ID, &d.Hostname, &d.Os, &d.OsVersion, &d.AgentVersion, &d.Condition,
 			&d.Status, &d.LastSeenAt, &d.SchoolID, &d.SchoolName, &d.DistrictName, &d.RegionName, &d.Latitude, &d.Longitude,
-			&d.CPUVendor, &d.CPUGen, &d.CPUModel, &d.GPUModel, &d.GPUType, &d.RAMGB, &d.RAMType, &d.DiskType, &d.DiskGB, &d.HasCamera)
+			&d.CPUVendor, &d.CPUGen, &d.CPUModel, &d.GPUModel, &d.GPUType, &d.RAMGB, &d.RAMType, &d.DiskType, &d.DiskGB, &d.HasCamera,
+			&d.LocalIP, &d.PublicIP, &d.MAC)
 		return d, err
 	})
 	if err != nil {

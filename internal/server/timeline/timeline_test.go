@@ -67,3 +67,27 @@ func TestEmptyRangeIsAllOff(t *testing.T) {
 		t.Fatalf("segmentlar = %+v", segments)
 	}
 }
+
+// Aloqa 10:00 da kutilmaganda uzilgan va kompyuter hali qaytmagan: undan keyingi vaqt "o'chiq"
+// emas, "noma'lum". Uzilishdan oldingi o'chiq vaqt esa o'zgarmaydi.
+func TestMarkUnknownAfterLostConnection(t *testing.T) {
+	segments := Build([]Interval{{at(8, 0), at(10, 0)}}, []Interval{{at(8, 0), at(10, 0)}}, at(6, 0), at(12, 0))
+	got := MarkUnknown(segments, at(10, 0))
+	if len(got) != 3 || got[0].State != StateOff || got[1].State != StateOn || got[2].State != StateUnknown {
+		t.Fatalf("segmentlar = %+v", got)
+	}
+	if totals := Summarize(got); totals[StateOff] != 2*3600 || totals[StateUnknown] != 2*3600 {
+		t.Fatalf("totals = %v", totals)
+	}
+
+	// Butun oraliq o'chiq, uzilish o'rtasida — bo'lak ikkiga bo'linadi
+	got = MarkUnknown(Build(nil, nil, at(9, 0), at(12, 0)), at(10, 0))
+	if len(got) != 2 || got[0].Seconds != 3600 || got[1].State != StateUnknown || got[1].Seconds != 2*3600 || !got[1].Start.Equal(at(10, 0)) {
+		t.Fatalf("bo'lingan segmentlar = %+v", got)
+	}
+
+	// Oraliq uzilishdan oldin tugagan (o'tgan kun) — hech narsa o'zgarmaydi
+	if got = MarkUnknown(Build(nil, nil, at(6, 0), at(9, 0)), at(10, 0)); len(got) != 1 || got[0].State != StateOff {
+		t.Fatalf("eski oraliq = %+v", got)
+	}
+}

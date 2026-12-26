@@ -4,7 +4,7 @@
 //  1. API imzolangan buyruqni Redis ro'yxatiga qo'yadi:  device:<id>:commands  (10 daqiqa yashaydi)
 //  2. va `commands:<id>` kanaliga signal chiqaradi (PUBLISH).
 //  3. Har instance `commands:*` ga obuna (PSUBSCRIBE). Kompyuter o'ziga ulangan instance
-//     ro'yxatni bo'shatib (LPOP), buyruqlarni WebSocket orqali yuboradi.
+//     ro'yxatni bo'shatib (Drain), buyruqlarni WebSocket orqali yuboradi.
 //  4. Kompyuter o'sha paytda ulanmagan bo'lsa, buyruq ro'yxatda kutadi va keyingi
 //     ulanishda (10 daqiqa ichida) yetkaziladi. Imzodagi muddat ham 10 daqiqa.
 package commands
@@ -43,21 +43,16 @@ func (b *Bus) Enqueue(ctx context.Context, deviceID, signed string) error {
 }
 
 // Drain — kompyuter navbatidagi barcha buyruqlarni oladi (va o'chiradi).
+// O'qish va o'chirish bitta MULTI/EXEC ichida: orada qo'shilgan buyruq yo'qolmaydi va hech bir
+// buyruq ikki marta olinmaydi. (`LPOP key count` Redis 6.2 dan bor, Debian 11 da esa 6.0.)
 func (b *Bus) Drain(ctx context.Context, deviceID string) ([]string, error) {
-	var out []string
-	for {
-		items, err := b.rdb.LPopCount(ctx, queueKey(deviceID), 100).Result()
-		if err == redis.Nil {
-			return out, nil
-		}
-		if err != nil {
-			return out, err
-		}
-		out = append(out, items...)
-		if len(items) < 100 {
-			return out, nil
-		}
+	pipe := b.rdb.TxPipeline()
+	items := pipe.LRange(ctx, queueKey(deviceID), 0, -1)
+	pipe.Del(ctx, queueKey(deviceID))
+	if _, err := pipe.Exec(ctx); err != nil {
+		return nil, err
 	}
+	return items.Val(), nil
 }
 
 // Listen — `commands:*` signallarini tinglaydi va har biri uchun onSignal(deviceID) chaqiradi.

@@ -13,7 +13,7 @@ func TestExampleConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Listen != "127.0.0.1:8080" || cfg.BatchSize != 5000 || cfg.AliveTTL != 90*time.Second {
+	if cfg.Listen != "127.0.0.1:5008" || cfg.BatchSize != 5000 || cfg.AliveTTL != 90*time.Second {
 		t.Fatalf("namunaviy qiymatlar o'qilmadi: %+v", cfg)
 	}
 	// "change-me" qiymatlari bilan server ishga tushmasligi kerak

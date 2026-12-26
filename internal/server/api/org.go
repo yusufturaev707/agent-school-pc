@@ -121,9 +121,10 @@ func (s *Server) orgChildren(w http.ResponseWriter, r *http.Request, u auth.User
 }
 
 // canManage — foydalanuvchi `level` darajasidagi tugun (yo'li `p`) ichidagi bolalarni boshqara oladimi.
-// Maktab admini hech narsani boshqarmaydi; qolganlar — o'z doirasidagi tugunlar ichida.
+// "org.manage" ruxsati kerak; maktab darajasidagi foydalanuvchi hech narsani boshqarmaydi
+// (maktabning bolasi yo'q); qolganlar — faqat o'z doirasidagi tugunlar ichida.
 func canManage(u auth.User, p auth.Path, level auth.Level) bool {
-	if u.Role == auth.LevelSchool || level == auth.LevelSchool {
+	if !u.Can(auth.PermOrgManage) || u.Level == auth.LevelSchool || level == auth.LevelSchool {
 		return false
 	}
 	return u.CanSee(p, level)

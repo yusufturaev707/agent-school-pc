@@ -40,7 +40,7 @@ func TestBuildInsights(t *testing.T) {
 	if got[0].Tone != "success" || got[0].Title != "A viloyati — eng faol hudud" || !strings.Contains(got[0].Text, "90 foizi") || !strings.Contains(got[0].Text, "20% ko'p") {
 		t.Errorf("eng faol: %+v", got[0])
 	}
-	if got[1].Tone != "warning" || !strings.HasPrefix(got[1].Title, "B viloyati") || !strings.Contains(got[1].Text, "6 ta kompyuter yoniq") {
+	if got[1].Tone != "warning" || !strings.HasPrefix(got[1].Title, "B viloyati") || !strings.Contains(got[1].Text, "6 ta kompyuter bilan aloqa yo'q") {
 		t.Errorf("eng past: %+v", got[1])
 	}
 	if got[2].Tone != "error" || !strings.Contains(got[2].Text, "+400%") || !strings.Contains(got[2].Text, "4 tasi hal qilinmagan") {

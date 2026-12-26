@@ -10,8 +10,9 @@
 
 [Unit]
 Description=Maktab kompyuterlari nazorat tizimi (school-server)
-After=network-online.target postgresql.service redis-server.service
-Wants=network-online.target
+# PostgreSQL boshqa serverda — shuning uchun postgresql.service kutilmaydi, faqat tarmoq va lokal Redis.
+After=network-online.target redis-server.service
+Wants=network-online.target redis-server.service
 
 [Service]
 Type=simple

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/yusufturaev707/agent-school-pc/internal/server/auth"
 	"github.com/yusufturaev707/agent-school-pc/internal/server/store"
@@ -17,27 +18,64 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	row, err := s.q().GetUserForLogin(r.Context(), body.Username)
+	row, err := s.q().GetUserForLogin(r.Context(), strings.TrimSpace(body.Username))
 	if err != nil && !store.IsNoRows(err) {
 		return err
 	}
-	// Foydalanuvchi yo'q yoki parol xato — bir xil javob va bir xil vaqt (qaysi biri ekanini oshkor qilmaymiz)
+	// Foydalanuvchi yo'q, bloklangan yoki parol xato — bir xil javob va bir xil vaqt
+	// (qaysi biri ekanini oshkor qilmaymiz)
 	if !auth.CheckPasswordOrDummy(body.Password, row.PasswordHash) {
 		return errUnauthorized("Login yoki parol noto'g'ri")
 	}
-	token, err := s.JWT.Issue(row.ID)
+	claims := auth.Claims{UserID: row.ID, Version: row.TokenVersion}
+	token, err := s.JWT.Issue(claims.UserID, claims.Version)
 	if err != nil {
 		return err
 	}
-	user := auth.User{
-		ID: row.ID, Username: row.Username, FullName: row.FullName, Role: auth.Level(row.Role),
-		RegionID: row.RegionID, DistrictID: row.DistrictID, SchoolID: row.SchoolID,
+	user, err := auth.LoadUser(r.Context(), s.q(), claims)
+	if err != nil {
+		return err
+	}
+	if err := s.q().TouchLastLogin(r.Context(), row.ID); err != nil {
+		return err
 	}
 	return writeJSON(w, http.StatusOK, map[string]any{"access_token": token, "user": user})
 }
 
 func (s *Server) me(w http.ResponseWriter, _ *http.Request, u auth.User) error {
 	return writeJSON(w, http.StatusOK, u)
+}
+
+// changeOwnPassword — o'z parolini almashtirish (joriy parol bilan). Boshqa qurilmalardagi
+// sessiyalar yopiladi; shu sessiya uchun yangi token qaytariladi.
+func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request, u auth.User) error {
+	var body struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	hash, err := s.q().GetUserPasswordHash(r.Context(), u.ID)
+	if err != nil {
+		return err
+	}
+	if !auth.CheckPasswordOrDummy(body.Current, hash) {
+		return errInvalid("Joriy parol noto'g'ri")
+	}
+	if body.New == body.Current {
+		return errInvalid("Yangi parol joriy paroldan farq qilishi kerak")
+	}
+	version, err := s.setPassword(r.Context(), u.ID, u.Username, body.New)
+	if err != nil {
+		return err
+	}
+	// Boshqa sessiyalar yopildi (versiya oshdi); shu sessiya yangi versiyali token oladi
+	token, err := s.JWT.Issue(u.ID, version)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, map[string]any{"access_token": token})
 }
 
 // ---------------------------------------------------------------- ierarxiya

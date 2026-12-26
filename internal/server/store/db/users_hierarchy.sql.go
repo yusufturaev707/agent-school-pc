@@ -10,9 +10,9 @@ import (
 )
 
 const createAdminIfMissing = `-- name: CreateAdminIfMissing :exec
-INSERT INTO users (username, password_hash, full_name, role)
-VALUES ($1, $2, $3, 'republic')
-ON CONFLICT (username) DO NOTHING
+INSERT INTO users (username, password_hash, full_name, role, role_id)
+SELECT $1, $2, $3, 'republic', r.id FROM roles r WHERE r.code = 'admin'
+ON CONFLICT DO NOTHING
 `
 
 type CreateAdminIfMissingParams struct {
@@ -21,6 +21,7 @@ type CreateAdminIfMissingParams struct {
 	FullName     string `json:"full_name"`
 }
 
+// Boshlang'ich foydalanuvchi — "Tizim administratori" roli bilan.
 func (q *Queries) CreateAdminIfMissing(ctx context.Context, arg CreateAdminIfMissingParams) error {
 	_, err := q.db.Exec(ctx, createAdminIfMissing, arg.Username, arg.PasswordHash, arg.FullName)
 	return err
@@ -68,21 +69,30 @@ func (q *Queries) DistrictPath(ctx context.Context, id int32) (DistrictPathRow, 
 }
 
 const getActiveUser = `-- name: GetActiveUser :one
-SELECT id, username, full_name, role, region_id, district_id, school_id
-FROM users
-WHERE id = $1 AND is_active
+SELECT u.id, u.username, u.full_name, u.role AS level, u.region_id, u.district_id, u.school_id,
+       u.token_version,
+       r.id AS role_id, r.code AS role_code, r.name AS role_name, r.permissions
+FROM users u
+JOIN roles r ON r.id = u.role_id
+WHERE u.id = $1 AND u.is_active
 `
 
 type GetActiveUserRow struct {
-	ID         int32    `json:"id"`
-	Username   string   `json:"username"`
-	FullName   string   `json:"full_name"`
-	Role       UserRole `json:"role"`
-	RegionID   *int16   `json:"region_id"`
-	DistrictID *int32   `json:"district_id"`
-	SchoolID   *int32   `json:"school_id"`
+	ID           int32    `json:"id"`
+	Username     string   `json:"username"`
+	FullName     string   `json:"full_name"`
+	Level        UserRole `json:"level"`
+	RegionID     *int16   `json:"region_id"`
+	DistrictID   *int32   `json:"district_id"`
+	SchoolID     *int32   `json:"school_id"`
+	TokenVersion int32    `json:"token_version"`
+	RoleID       int32    `json:"role_id"`
+	RoleCode     *string  `json:"role_code"`
+	RoleName     string   `json:"role_name"`
+	Permissions  []string `json:"permissions"`
 }
 
+// Har so'rovda: faol foydalanuvchi, uning roli va ruxsatlari. Bloklangan foydalanuvchi darhol chiqadi.
 func (q *Queries) GetActiveUser(ctx context.Context, id int32) (GetActiveUserRow, error) {
 	row := q.db.QueryRow(ctx, getActiveUser, id)
 	var i GetActiveUserRow
@@ -90,46 +100,38 @@ func (q *Queries) GetActiveUser(ctx context.Context, id int32) (GetActiveUserRow
 		&i.ID,
 		&i.Username,
 		&i.FullName,
-		&i.Role,
+		&i.Level,
 		&i.RegionID,
 		&i.DistrictID,
 		&i.SchoolID,
+		&i.TokenVersion,
+		&i.RoleID,
+		&i.RoleCode,
+		&i.RoleName,
+		&i.Permissions,
 	)
 	return i, err
 }
 
 const getUserForLogin = `-- name: GetUserForLogin :one
 
-SELECT id, username, full_name, role, region_id, district_id, school_id, password_hash
-FROM users
-WHERE username = $1 AND is_active
+SELECT u.id, u.password_hash, u.token_version
+FROM users u
+WHERE lower(u.username) = lower($1) AND u.is_active
 `
 
 type GetUserForLoginRow struct {
-	ID           int32    `json:"id"`
-	Username     string   `json:"username"`
-	FullName     string   `json:"full_name"`
-	Role         UserRole `json:"role"`
-	RegionID     *int16   `json:"region_id"`
-	DistrictID   *int32   `json:"district_id"`
-	SchoolID     *int32   `json:"school_id"`
-	PasswordHash string   `json:"password_hash"`
+	ID           int32  `json:"id"`
+	PasswordHash string `json:"password_hash"`
+	TokenVersion int32  `json:"token_version"`
 }
 
 // Foydalanuvchilar, ierarxiya va seed so'rovlari.
+// Login katta-kichik harfga sezgir emas (Admin = admin).
 func (q *Queries) GetUserForLogin(ctx context.Context, username string) (GetUserForLoginRow, error) {
 	row := q.db.QueryRow(ctx, getUserForLogin, username)
 	var i GetUserForLoginRow
-	err := row.Scan(
-		&i.ID,
-		&i.Username,
-		&i.FullName,
-		&i.Role,
-		&i.RegionID,
-		&i.DistrictID,
-		&i.SchoolID,
-		&i.PasswordHash,
-	)
+	err := row.Scan(&i.ID, &i.PasswordHash, &i.TokenVersion)
 	return i, err
 }
 
@@ -331,6 +333,15 @@ func (q *Queries) SchoolPath(ctx context.Context, id int32) (SchoolPathRow, erro
 	var i SchoolPathRow
 	err := row.Scan(&i.RegionID, &i.DistrictID, &i.SchoolID)
 	return i, err
+}
+
+const touchLastLogin = `-- name: TouchLastLogin :exec
+UPDATE users SET last_login_at = now() WHERE id = $1
+`
+
+func (q *Queries) TouchLastLogin(ctx context.Context, id int32) error {
+	_, err := q.db.Exec(ctx, touchLastLogin, id)
+	return err
 }
 
 const upsertDistrict = `-- name: UpsertDistrict :one

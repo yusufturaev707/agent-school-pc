@@ -152,10 +152,19 @@ func SaveSoftware(ctx context.Context, q *db.Queries, deviceID pgtype.UUID, list
 	rows := make([]db.InsertInstalledSoftwareParams, 0, len(order))
 	for _, k := range order {
 		it := unique[k]
-		rows = append(rows, db.InsertInstalledSoftwareParams{
+		row := db.InsertInstalledSoftwareParams{
 			DeviceID: deviceID, Name: k.name, Version: k.version,
 			Publisher: truncate(it.Publisher, 256), InstalledOn: truncate(it.InstalledOn, 32),
-		})
+			Location: truncate(it.Location, 512), Scope: softwareScope(it.Scope),
+		}
+		if protocol.ValidIconKey(it.IconKey) {
+			row.IconKey = it.IconKey
+		}
+		if it.SizeBytes > 0 && it.SizeBytes < 1<<50 {
+			size := int64(it.SizeBytes)
+			row.SizeBytes = &size
+		}
+		rows = append(rows, row)
 	}
 	if len(rows) > 0 {
 		if _, err := q.InsertInstalledSoftware(ctx, rows); err != nil {
@@ -164,4 +173,11 @@ func SaveSoftware(ctx context.Context, q *db.Queries, deviceID pgtype.UUID, list
 	}
 	hash := truncate(list.Hash, 128)
 	return q.SetSoftwareHash(ctx, db.SetSoftwareHashParams{ID: deviceID, SoftwareHash: &hash})
+}
+
+func softwareScope(s string) string {
+	if s == protocol.SoftwareMachine || s == protocol.SoftwareUser {
+		return s
+	}
+	return ""
 }

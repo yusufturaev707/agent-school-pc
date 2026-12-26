@@ -151,7 +151,7 @@ type schoolRow struct {
 	LastSeenAt   *time.Time `json:"last_seen_at"`
 }
 
-// Maktab tanlovi: problem — kamida bitta kompyuter "yoniq, aloqa yo'q"; offline — birorta ham onlayn yo'q.
+// Maktab tanlovi: problem — kamida bitta kompyuter "aloqa yo'q"; offline — birorta ham onlayn yo'q.
 var schoolFilters = map[string]string{
 	"all":     "TRUE",
 	"problem": "no_connection > 0",

@@ -71,7 +71,7 @@ func (f DeviceFilter) where(a *sqlArgs, skip string) ([]string, map[string]bool)
 		where = append(where, "d.school_id = "+a.add(*f.Scope.SchoolID))
 	}
 	if s := strings.TrimSpace(f.Search); s != "" {
-		where = append(where, "d.hostname ILIKE '%' || "+a.add(likeEscape(s))+" || '%'")
+		where = append(where, searchSQL(a, s))
 	}
 	ids := make([]string, 0, len(f.Filters))
 	for id, values := range f.Filters {
@@ -88,6 +88,37 @@ func (f DeviceFilter) where(a *sqlArgs, skip string) ([]string, map[string]bool)
 		}
 	}
 	return where, need
+}
+
+// searchSQL — qidiruv: kompyuter nomi, ichki va tashqi IP, MAC manzil yoki Machine UUID qismi.
+// MAC ajratgichsiz ham topiladi: "e89c25" yoki "E8-9C-25" → "E8:9C:25:78:6E:5E".
+func searchSQL(a *sqlArgs, s string) string {
+	p := a.add(likeEscape(s))
+	cond := []string{
+		"d.hostname ILIKE '%' || " + p + " || '%'",
+		"d.local_ip LIKE " + p + " || '%'", // IP — boshidan: "192.168.1." shu tarmoqdagilarni topadi
+		"d.public_ip LIKE " + p + " || '%'",
+		"d.machine_uuid ILIKE '%' || " + p + " || '%'",
+	}
+	if hex := macHex(s); len(hex) >= 4 {
+		cond = append(cond, "replace(d.mac, ':', '') ILIKE '%' || "+a.add(hex)+" || '%'")
+	}
+	return "(" + strings.Join(cond, " OR ") + ")"
+}
+
+// macHex — "e8-9c:25.78" → "e89c2578"; MAC qismiga o'xshamasa (boshqa belgi bor) — "".
+func macHex(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == ':' || r == '-' || r == '.':
+		case (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F'):
+			b.WriteRune(r)
+		default:
+			return ""
+		}
+	}
+	return b.String()
 }
 
 // likeEscape — foydalanuvchi matnidagi % va _ oddiy belgi bo'lib qoladi.

@@ -99,6 +99,11 @@ func (h *AgentHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Log.Error("presence: Redis xatosi", "device", dev.ID, "err", err)
 	}
 	h.deliverCommands(conn) // ulanmagan paytda navbatga qo'yilgan buyruqlar
+	if ip := ClientIP(r); ip != "" {
+		if err := db.New(h.Pool).SetDevicePublicIP(ctx, db.SetDevicePublicIPParams{ID: dev.UUID, PublicIp: ip}); err != nil {
+			h.Log.Warn("public IP yozilmadi", "device", dev.ID, "err", err)
+		}
+	}
 
 	status, reason := h.readLoop(conn)
 
@@ -176,13 +181,16 @@ func (h *AgentHandler) readLoop(conn *AgentConn) (status, reason string) {
 }
 
 // disconnectStatus — agent ulanishni qanday yopganiga qarab holat:
-// "shutdown" — kompyuter o'chirilmoqda (offline), qolgani — "aloqa yo'q".
+// "shutdown" — kompyuter o'chirilmoqda, "sleep" — uyquga ketmoqda (ikkalasi offline),
+// qolgani — "aloqa yo'q".
 func disconnectStatus(err error) (string, string) {
 	var ce websocket.CloseError
 	if errors.As(err, &ce) {
 		switch ce.Reason {
 		case protocol.CloseReasonShutdown:
 			return presence.Offline, presence.ReasonShutdown
+		case protocol.CloseReasonSleep:
+			return presence.Offline, presence.ReasonSleep
 		case protocol.CloseReasonAgentStop:
 			return presence.NoConnection, presence.ReasonAgentStop
 		}

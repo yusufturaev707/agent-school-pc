@@ -1,14 +1,22 @@
 -- Foydalanuvchilar, ierarxiya va seed so'rovlari.
 
 -- name: GetUserForLogin :one
-SELECT id, username, full_name, role, region_id, district_id, school_id, password_hash
-FROM users
-WHERE username = $1 AND is_active;
+-- Login katta-kichik harfga sezgir emas (Admin = admin).
+SELECT u.id, u.password_hash, u.token_version
+FROM users u
+WHERE lower(u.username) = lower(@username) AND u.is_active;
 
 -- name: GetActiveUser :one
-SELECT id, username, full_name, role, region_id, district_id, school_id
-FROM users
-WHERE id = $1 AND is_active;
+-- Har so'rovda: faol foydalanuvchi, uning roli va ruxsatlari. Bloklangan foydalanuvchi darhol chiqadi.
+SELECT u.id, u.username, u.full_name, u.role AS level, u.region_id, u.district_id, u.school_id,
+       u.token_version,
+       r.id AS role_id, r.code AS role_code, r.name AS role_name, r.permissions
+FROM users u
+JOIN roles r ON r.id = u.role_id
+WHERE u.id = $1 AND u.is_active;
+
+-- name: TouchLastLogin :exec
+UPDATE users SET last_login_at = now() WHERE id = $1;
 
 -- ---------------------------------------------------------------- tugun yo'li (RBAC tekshiruvi)
 
@@ -71,6 +79,7 @@ INSERT INTO schools (district_id, code, name) VALUES ($1, $2, $3)
 ON CONFLICT (district_id, code) DO UPDATE SET name = EXCLUDED.name;
 
 -- name: CreateAdminIfMissing :exec
-INSERT INTO users (username, password_hash, full_name, role)
-VALUES ($1, $2, $3, 'republic')
-ON CONFLICT (username) DO NOTHING;
+-- Boshlang'ich foydalanuvchi — "Tizim administratori" roli bilan.
+INSERT INTO users (username, password_hash, full_name, role, role_id)
+SELECT $1, $2, $3, 'republic', r.id FROM roles r WHERE r.code = 'admin'
+ON CONFLICT DO NOTHING;

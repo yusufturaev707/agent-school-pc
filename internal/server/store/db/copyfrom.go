@@ -34,6 +34,10 @@ func (r iteratorForInsertInstalledSoftware) Values() ([]interface{}, error) {
 		r.rows[0].Version,
 		r.rows[0].Publisher,
 		r.rows[0].InstalledOn,
+		r.rows[0].SizeBytes,
+		r.rows[0].Location,
+		r.rows[0].Scope,
+		r.rows[0].IconKey,
 	}, nil
 }
 
@@ -42,7 +46,44 @@ func (r iteratorForInsertInstalledSoftware) Err() error {
 }
 
 func (q *Queries) InsertInstalledSoftware(ctx context.Context, arg []InsertInstalledSoftwareParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"installed_software"}, []string{"device_id", "name", "version", "publisher", "installed_on"}, &iteratorForInsertInstalledSoftware{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"installed_software"}, []string{"device_id", "name", "version", "publisher", "installed_on", "size_bytes", "location", "scope", "icon_key"}, &iteratorForInsertInstalledSoftware{rows: arg})
+}
+
+// iteratorForInsertPeripheralEvents implements pgx.CopyFromSource.
+type iteratorForInsertPeripheralEvents struct {
+	rows                 []InsertPeripheralEventsParams
+	skippedFirstNextCall bool
+}
+
+func (r *iteratorForInsertPeripheralEvents) Next() bool {
+	if len(r.rows) == 0 {
+		return false
+	}
+	if !r.skippedFirstNextCall {
+		r.skippedFirstNextCall = true
+		return true
+	}
+	r.rows = r.rows[1:]
+	return len(r.rows) > 0
+}
+
+func (r iteratorForInsertPeripheralEvents) Values() ([]interface{}, error) {
+	return []interface{}{
+		r.rows[0].DeviceID,
+		r.rows[0].Time,
+		r.rows[0].Key,
+		r.rows[0].Kind,
+		r.rows[0].Name,
+		r.rows[0].Action,
+	}, nil
+}
+
+func (r iteratorForInsertPeripheralEvents) Err() error {
+	return nil
+}
+
+func (q *Queries) InsertPeripheralEvents(ctx context.Context, arg []InsertPeripheralEventsParams) (int64, error) {
+	return q.db.CopyFrom(ctx, []string{"peripheral_events"}, []string{"device_id", "time", "key", "kind", "name", "action"}, &iteratorForInsertPeripheralEvents{rows: arg})
 }
 
 // iteratorForInsertSoftwareChanges implements pgx.CopyFromSource.

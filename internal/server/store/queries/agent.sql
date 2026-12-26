@@ -82,7 +82,8 @@ INSERT INTO software_changes (device_id, change, name, version, detected_at) VAL
 DELETE FROM installed_software WHERE device_id = $1;
 
 -- name: InsertInstalledSoftware :copyfrom
-INSERT INTO installed_software (device_id, name, version, publisher, installed_on) VALUES ($1, $2, $3, $4, $5);
+INSERT INTO installed_software (device_id, name, version, publisher, installed_on, size_bytes, location, scope, icon_key)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: SetSoftwareHash :exec
 UPDATE devices SET software_hash = $2 WHERE id = $1;
@@ -106,8 +107,19 @@ ON CONFLICT (event_id) DO NOTHING;
 UPDATE devices
 SET agent_version = coalesce(nullif(@agent_version::text, ''), agent_version),
     os_version    = coalesce(nullif(@os_version::text, ''), os_version),
-    hostname      = coalesce(nullif(@hostname::text, ''), hostname)
+    hostname      = coalesce(nullif(@hostname::text, ''), hostname),
+    machine_uuid  = coalesce(nullif(@machine_uuid::text, ''), machine_uuid),
+    local_ip      = coalesce(nullif(@local_ip::text, ''), local_ip),
+    mac           = coalesce(nullif(@mac::text, ''), mac),
+    net_iface     = coalesce(nullif(@net_iface::text, ''), net_iface),
+    net_seen_at   = CASE WHEN @local_ip::text <> '' THEN now() ELSE net_seen_at END
 WHERE id = @id;
+
+-- name: SetDevicePublicIP :exec
+-- Agent ulanganda: server ko'rgan tashqi manzil (nginx ortida — X-Real-IP).
+UPDATE devices
+SET public_ip = @public_ip::text, net_seen_at = now()
+WHERE id = @id AND public_ip IS DISTINCT FROM @public_ip::text;
 
 -- ---------------------------------------------------------------- jonli holat (paketlab)
 

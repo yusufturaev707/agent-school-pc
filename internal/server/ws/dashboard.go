@@ -43,7 +43,10 @@ type dashClient struct {
 	cancel context.CancelFunc
 }
 
-const dashAuthTimeout = 10 * time.Second
+const (
+	dashAuthTimeout     = 10 * time.Second
+	dashRecheckInterval = time.Minute
+)
 
 // Run — Redis kanalini tinglaydi. ctx tugaganda qaytadi.
 func (h *DashboardHub) Run(ctx context.Context) {
@@ -75,6 +78,10 @@ func (h *DashboardHub) broadcast(raw []byte) {
 		if !c.user.CanSee(path, auth.LevelSchool) {
 			continue
 		}
+		// Ogohlantirish tafsiloti — faqat "xavflarni ko'rish" ruxsati borlarga
+		if ev.Type == "alert" && !c.user.Can(auth.PermAlertsView) {
+			continue
+		}
 		select {
 		case c.send <- raw:
 		default:
@@ -101,7 +108,7 @@ func (h *DashboardHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer c.CloseNow()
 	c.SetReadLimit(4096)
 
-	user, err := h.authenticate(r.Context(), c)
+	user, claims, err := h.authenticate(r.Context(), c)
 	if err != nil {
 		c.Close(4401, "auth failed")
 		return
@@ -133,11 +140,24 @@ func (h *DashboardHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	_ = write(ctx, c, []byte(`{"type":"auth_ok"}`))
+	// Foydalanuvchi bloklansa, paroli almashtirilsa yoki roli/doirasi o'zgarsa — ochiq kanal ham
+	// shunga moslashadi (aks holda qayta ulanguncha eski huquq bilan xabar olib turardi).
+	recheck := time.NewTicker(dashRecheckInterval)
+	defer recheck.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			c.Close(websocket.StatusGoingAway, "")
 			return
+		case <-recheck.C:
+			fresh, err := auth.LoadUser(ctx, db.New(h.Pool), claims)
+			if err != nil {
+				c.Close(4401, "session revoked")
+				return
+			}
+			h.mu.Lock()
+			client.user = fresh
+			h.mu.Unlock()
 		case msg := <-client.send:
 			if err := write(ctx, c, msg); err != nil {
 				return
@@ -146,25 +166,26 @@ func (h *DashboardHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *DashboardHub) authenticate(ctx context.Context, c *websocket.Conn) (auth.User, error) {
+func (h *DashboardHub) authenticate(ctx context.Context, c *websocket.Conn) (auth.User, auth.Claims, error) {
 	actx, cancel := context.WithTimeout(ctx, dashAuthTimeout)
 	defer cancel()
 	_, data, err := c.Read(actx)
 	if err != nil {
-		return auth.User{}, err
+		return auth.User{}, auth.Claims{}, err
 	}
 	var msg struct {
 		Type  string `json:"type"`
 		Token string `json:"token"`
 	}
 	if err := json.Unmarshal(data, &msg); err != nil || msg.Type != "auth" {
-		return auth.User{}, errors.New("birinchi xabar auth emas")
+		return auth.User{}, auth.Claims{}, errors.New("birinchi xabar auth emas")
 	}
-	id, err := h.JWT.Parse(msg.Token)
+	claims, err := h.JWT.Parse(msg.Token)
 	if err != nil {
-		return auth.User{}, err
+		return auth.User{}, auth.Claims{}, err
 	}
-	return auth.LoadUser(ctx, db.New(h.Pool), id)
+	u, err := auth.LoadUser(ctx, db.New(h.Pool), claims)
+	return u, claims, err
 }
 
 func write(ctx context.Context, c *websocket.Conn, data []byte) error {

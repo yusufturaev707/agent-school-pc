@@ -154,9 +154,11 @@ func (q *Queries) AppUsageRaw(ctx context.Context, arg AppUsageRawParams) ([]App
 }
 
 const getDevice = `-- name: GetDevice :one
+
 SELECT dv.id, dv.school_id, dv.district_id, dv.region_id, dv.hostname, dv.os, dv.os_version,
        dv.agent_version, dv.condition, dv.status, dv.status_changed_at, dv.last_seen_at,
        dv.enrolled_at, dv.uninstalled_at,
+       dv.machine_uuid, dv.local_ip, dv.mac, dv.net_iface, dv.public_ip, dv.net_seen_at,
        s.name AS school_name, d.name AS district_name, r.name AS region_name
 FROM devices dv
 JOIN schools s   ON s.id = dv.school_id
@@ -180,11 +182,20 @@ type GetDeviceRow struct {
 	LastSeenAt      *time.Time      `json:"last_seen_at"`
 	EnrolledAt      time.Time       `json:"enrolled_at"`
 	UninstalledAt   *time.Time      `json:"uninstalled_at"`
+	MachineUuid     *string         `json:"machine_uuid"`
+	LocalIp         *string         `json:"local_ip"`
+	Mac             *string         `json:"mac"`
+	NetIface        *string         `json:"net_iface"`
+	PublicIp        *string         `json:"public_ip"`
+	NetSeenAt       *time.Time      `json:"net_seen_at"`
 	SchoolName      string          `json:"school_name"`
 	DistrictName    string          `json:"district_name"`
 	RegionName      string          `json:"region_name"`
 }
 
+// Admin panel: bitta kompyuter bo'yicha ma'lumotlar.
+// Kompyuterlar ro'yxati (ko'p qiymatli filtrlar bilan) — internal/server/api/devices_list.go
+// (dinamik, lekin parametrlangan SQL: analytics.DeviceFilter).
 func (q *Queries) GetDevice(ctx context.Context, id pgtype.UUID) (GetDeviceRow, error) {
 	row := q.db.QueryRow(ctx, getDevice, id)
 	var i GetDeviceRow
@@ -203,6 +214,12 @@ func (q *Queries) GetDevice(ctx context.Context, id pgtype.UUID) (GetDeviceRow, 
 		&i.LastSeenAt,
 		&i.EnrolledAt,
 		&i.UninstalledAt,
+		&i.MachineUuid,
+		&i.LocalIp,
+		&i.Mac,
+		&i.NetIface,
+		&i.PublicIp,
+		&i.NetSeenAt,
 		&i.SchoolName,
 		&i.DistrictName,
 		&i.RegionName,
@@ -250,8 +267,29 @@ func (q *Queries) LastStatusBefore(ctx context.Context, arg LastStatusBeforePara
 	return status, err
 }
 
+const lastStatusEvent = `-- name: LastStatusEvent :one
+SELECT time, status, reason FROM status_events
+WHERE device_id = $1
+ORDER BY time DESC
+LIMIT 1
+`
+
+type LastStatusEventRow struct {
+	Time   time.Time    `json:"time"`
+	Status DeviceStatus `json:"status"`
+	Reason string       `json:"reason"`
+}
+
+// Kompyuter hozirgi holatga nega o'tgan (reason: shutdown | sleep | timeout ...).
+func (q *Queries) LastStatusEvent(ctx context.Context, deviceID pgtype.UUID) (LastStatusEventRow, error) {
+	row := q.db.QueryRow(ctx, lastStatusEvent, deviceID)
+	var i LastStatusEventRow
+	err := row.Scan(&i.Time, &i.Status, &i.Reason)
+	return i, err
+}
+
 const listComponents = `-- name: ListComponents :many
-SELECT kind, serial, model, vendor, slot, capacity_bytes, first_seen_at, last_seen_at, removed_at
+SELECT kind, serial, model, vendor, slot, type, capacity_bytes, first_seen_at, last_seen_at, removed_at
 FROM hardware_components
 WHERE device_id = $1
 ORDER BY removed_at NULLS FIRST, kind, slot
@@ -263,6 +301,7 @@ type ListComponentsRow struct {
 	Model         string     `json:"model"`
 	Vendor        string     `json:"vendor"`
 	Slot          string     `json:"slot"`
+	Type          string     `json:"type"`
 	CapacityBytes *int64     `json:"capacity_bytes"`
 	FirstSeenAt   time.Time  `json:"first_seen_at"`
 	LastSeenAt    time.Time  `json:"last_seen_at"`
@@ -284,6 +323,7 @@ func (q *Queries) ListComponents(ctx context.Context, deviceID pgtype.UUID) ([]L
 			&i.Model,
 			&i.Vendor,
 			&i.Slot,
+			&i.Type,
 			&i.CapacityBytes,
 			&i.FirstSeenAt,
 			&i.LastSeenAt,
@@ -345,7 +385,7 @@ func (q *Queries) ListDeviceAlerts(ctx context.Context, deviceID pgtype.UUID) ([
 
 const listSoftware = `-- name: ListSoftware :many
 
-SELECT name, version, publisher, installed_on
+SELECT name, version, publisher, installed_on, size_bytes, location, scope, icon_key
 FROM installed_software
 WHERE device_id = $1
 ORDER BY lower(name)
@@ -356,6 +396,10 @@ type ListSoftwareRow struct {
 	Version     string `json:"version"`
 	Publisher   string `json:"publisher"`
 	InstalledOn string `json:"installed_on"`
+	SizeBytes   *int64 `json:"size_bytes"`
+	Location    string `json:"location"`
+	Scope       string `json:"scope"`
+	IconKey     string `json:"icon_key"`
 }
 
 // ---------------------------------------------------------------- dasturlar, hardware
@@ -373,6 +417,10 @@ func (q *Queries) ListSoftware(ctx context.Context, deviceID pgtype.UUID) ([]Lis
 			&i.Version,
 			&i.Publisher,
 			&i.InstalledOn,
+			&i.SizeBytes,
+			&i.Location,
+			&i.Scope,
+			&i.IconKey,
 		); err != nil {
 			return nil, err
 		}
@@ -500,7 +548,7 @@ func (q *Queries) SetDeviceCondition(ctx context.Context, arg SetDeviceCondition
 }
 
 const statusEventsInRange = `-- name: StatusEventsInRange :many
-SELECT time, status FROM status_events
+SELECT time, status, reason FROM status_events
 WHERE device_id = $1 AND time >= $2 AND time < $3
 ORDER BY time
 `
@@ -514,6 +562,7 @@ type StatusEventsInRangeParams struct {
 type StatusEventsInRangeRow struct {
 	Time   time.Time    `json:"time"`
 	Status DeviceStatus `json:"status"`
+	Reason string       `json:"reason"`
 }
 
 func (q *Queries) StatusEventsInRange(ctx context.Context, arg StatusEventsInRangeParams) ([]StatusEventsInRangeRow, error) {
@@ -525,7 +574,7 @@ func (q *Queries) StatusEventsInRange(ctx context.Context, arg StatusEventsInRan
 	items := []StatusEventsInRangeRow{}
 	for rows.Next() {
 		var i StatusEventsInRangeRow
-		if err := rows.Scan(&i.Time, &i.Status); err != nil {
+		if err := rows.Scan(&i.Time, &i.Status, &i.Reason); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -23,7 +23,7 @@ Portlar:
 |---|---|---|
 | SSH | 22 | administrator |
 | nginx | 80 (HTTPS'ga yo'naltiradi), 443 | hamma |
-| school-server | 127.0.0.1:8080 | faqat nginx |
+| school-server | 127.0.0.1:5008 | faqat nginx |
 | PostgreSQL, Redis | 127.0.0.1 | faqat school-server |
 
 ---
@@ -194,7 +194,7 @@ Tekshirish:
 
 ```bash
 systemctl status school-server
-curl -s http://127.0.0.1:8080/api/health          # {"ok":true}
+curl -s http://127.0.0.1:5008/api/health          # {"ok":true}
 journalctl -u school-server -f                     # loglar
 ```
 
@@ -292,7 +292,7 @@ worker_rlimit_nofile 1048576;
 events { worker_connections 65535; }
 ```
 
-**2. Bir nechta instance.** nginx har bir agent ulanishini `127.0.0.1:8080` ga alohida TCP ulanish
+**2. Bir nechta instance.** nginx har bir agent ulanishini `127.0.0.1:5008` ga alohida TCP ulanish
 orqali uzatadi. Bitta manzilga ~64 000 dan ortiq lokal port ochib bo'lmaydi, shuning uchun taxminan
 50 000 agentdan oshganda bir nechta instance ishga tushiriladi, har biri o'z portida.
 
@@ -300,28 +300,28 @@ Instance'lar bir-biri bilan Redis orqali ishlaydi: buyruqlar (`commands:<id>`), 
 xabarlari hamma instance'ga yetadi. Migratsiyani bir vaqtda faqat bitta instance bajaradi
 (PostgreSQL advisory lock).
 
-Ikkinchi instance (8081-port):
+Ikkinchi instance (5009-port):
 
 ```bash
-sudo cp /etc/systemd/system/school-server.service /etc/systemd/system/school-server-8081.service
-sudo sed -i '/^\[Service\]/a Environment=SCHOOL_LISTEN=127.0.0.1:8081' \
-    /etc/systemd/system/school-server-8081.service
-sudo systemctl daemon-reload && sudo systemctl enable --now school-server-8081
+sudo cp /etc/systemd/system/school-server.service /etc/systemd/system/school-server-5009.service
+sudo sed -i '/^\[Service\]/a Environment=SCHOOL_LISTEN=127.0.0.1:5009' \
+    /etc/systemd/system/school-server-5009.service
+sudo systemctl daemon-reload && sudo systemctl enable --now school-server-5009
 ```
 
-Keyin nginx'da `proxy_pass http://127.0.0.1:8080;` qatorlarini upstream bilan almashtiring:
+Keyin nginx'da `proxy_pass http://127.0.0.1:5008;` qatorlarini upstream bilan almashtiring:
 
 ```nginx
 upstream school_backend {
     least_conn;
-    server 127.0.0.1:8080;
-    server 127.0.0.1:8081;
+    server 127.0.0.1:5008;
+    server 127.0.0.1:5009;
 }
 # ... proxy_pass http://school_backend;
 ```
 
 `deploy/update.sh` faqat `school-server` ni qayta ishga tushiradi: qo'shimcha instance'larni ham
-qayta ishga tushirishni unutmang (`sudo systemctl restart school-server-8081`).
+qayta ishga tushirishni unutmang (`sudo systemctl restart school-server-5009`).
 
 **3. PostgreSQL.** Asosiy sozlamalarni `timescaledb-tune` qiladi. Hajm katta bo'lsa, bazani alohida
 serverga chiqaring va har bir instance uchun `db_max_conns` ni shunga qarab sozlang.

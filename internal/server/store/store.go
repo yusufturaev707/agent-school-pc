@@ -25,12 +25,19 @@ import (
 // plan_cache_mode=force_custom_plan: scope filtrlari `($1 IS NULL OR col = $1)` ko'rinishida.
 // Umumiy (generic) reja bunday shartda indeksni ishlatmasligi mumkin, custom reja esa har
 // so'rovni aniq qiymatlar bilan rejalashtiradi.
+//
+// PgBouncer (transaction rejimi) orqali: database_url ga default_query_exec_mode=cache_describe
+// qo'shiladi (viaPooler ga qarang).
 func Open(ctx context.Context, url string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("database_url: %w", err)
 	}
-	cfg.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_custom_plan"
+	if !viaPooler(cfg.ConnConfig) {
+		// PgBouncer notanish startup parametrni rad etadi. U yerda bu kerak ham emas: nomsiz
+		// so'rov har safar qayta tahlil qilinadi, ya'ni reja doim custom bo'ladi.
+		cfg.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_custom_plan"
+	}
 	cfg.ConnConfig.RuntimeParams["application_name"] = "school-server"
 	if maxConns > 0 {
 		cfg.MaxConns = maxConns
@@ -58,6 +65,16 @@ func Open(ctx context.Context, url string, maxConns int32) (*pgxpool.Pool, error
 	return pool, nil
 }
 
+// viaPooler — ulanish PgBouncer kabi pooler orqalimi (transaction rejimi).
+//
+// U yerda har tranzaksiya boshqa server ulanishiga tushishi mumkin, shuning uchun sessiyaga bog'liq
+// narsalar ishlamaydi: nomli prepared statement ("already exists", 42P05) va sessiya advisory lock'i.
+// Belgisi — database_url dagi default_query_exec_mode: standart cache_statement'dan boshqa har qanday
+// rejim nomli prepared statement ishlatmaydi. Tavsiya etilgani — cache_describe.
+func viaPooler(cfg *pgx.ConnConfig) bool {
+	return cfg.DefaultQueryExecMode != pgx.QueryExecModeCacheStatement
+}
+
 var enumTypes = []string{
 	"device_status", "_device_status", "device_condition", "_device_condition",
 	"device_os", "user_role",
@@ -71,17 +88,15 @@ func Migrate(ctx context.Context, url string) error {
 	}
 	sqlDB := stdlib.OpenDB(*cfg)
 	defer sqlDB.Close()
-	return migrateDB(ctx, sqlDB)
+	return migrateDB(ctx, sqlDB, viaPooler(cfg))
 }
 
-func migrateDB(ctx context.Context, sqlDB *sql.DB) error {
-	// Advisory lock: bir nechta server instance'i bir vaqtda ishga tushsa ham
-	// (systemd ExecStartPre=migrate) migratsiyalarni faqat bittasi bajaradi.
-	locker, err := lock.NewPostgresSessionLocker()
+func migrateDB(ctx context.Context, sqlDB *sql.DB, pooled bool) error {
+	locker, err := migrationLock(pooled)
 	if err != nil {
 		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS, goose.WithSessionLocker(locker))
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS, locker)
 	if err != nil {
 		return err
 	}
@@ -90,6 +105,24 @@ func migrateDB(ctx context.Context, sqlDB *sql.DB) error {
 		fmt.Printf("migratsiya %s: %s (%s)\n", r.Source.Path, statusText(r), r.Duration.Round(1e6))
 	}
 	return err
+}
+
+// migrationLock — bir nechta server instance'i bir vaqtda ishga tushsa ham (systemd
+// ExecStartPre=migrate) migratsiyalarni faqat bittasi bajaradi. Odatda sessiya advisory lock'i;
+// pooler orqali u boshqa ulanishda "osilib" qolishi mumkin, shuning uchun goose_lock jadvali.
+func migrationLock(pooled bool) (goose.ProviderOption, error) {
+	if pooled {
+		l, err := lock.NewPostgresTableLocker()
+		if err != nil {
+			return nil, err
+		}
+		return goose.WithLocker(l), nil
+	}
+	l, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return nil, err
+	}
+	return goose.WithSessionLocker(l), nil
 }
 
 func statusText(r *goose.MigrationResult) string {

@@ -226,6 +226,10 @@ type InsertInstalledSoftwareParams struct {
 	Version     string      `json:"version"`
 	Publisher   string      `json:"publisher"`
 	InstalledOn string      `json:"installed_on"`
+	SizeBytes   *int64      `json:"size_bytes"`
+	Location    string      `json:"location"`
+	Scope       string      `json:"scope"`
+	IconKey     string      `json:"icon_key"`
 }
 
 type InsertSoftwareChangesParams struct {
@@ -512,6 +516,23 @@ func (q *Queries) SetComponentType(ctx context.Context, arg SetComponentTypePara
 	return err
 }
 
+const setDevicePublicIP = `-- name: SetDevicePublicIP :exec
+UPDATE devices
+SET public_ip = $1::text, net_seen_at = now()
+WHERE id = $2 AND public_ip IS DISTINCT FROM $1::text
+`
+
+type SetDevicePublicIPParams struct {
+	PublicIp string      `json:"public_ip"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// Agent ulanganda: server ko'rgan tashqi manzil (nginx ortida — X-Real-IP).
+func (q *Queries) SetDevicePublicIP(ctx context.Context, arg SetDevicePublicIPParams) error {
+	_, err := q.db.Exec(ctx, setDevicePublicIP, arg.PublicIp, arg.ID)
+	return err
+}
+
 const setSoftwareHash = `-- name: SetSoftwareHash :exec
 UPDATE devices SET software_hash = $2 WHERE id = $1
 `
@@ -545,14 +566,23 @@ const updateAgentStatus = `-- name: UpdateAgentStatus :exec
 UPDATE devices
 SET agent_version = coalesce(nullif($1::text, ''), agent_version),
     os_version    = coalesce(nullif($2::text, ''), os_version),
-    hostname      = coalesce(nullif($3::text, ''), hostname)
-WHERE id = $4
+    hostname      = coalesce(nullif($3::text, ''), hostname),
+    machine_uuid  = coalesce(nullif($4::text, ''), machine_uuid),
+    local_ip      = coalesce(nullif($5::text, ''), local_ip),
+    mac           = coalesce(nullif($6::text, ''), mac),
+    net_iface     = coalesce(nullif($7::text, ''), net_iface),
+    net_seen_at   = CASE WHEN $5::text <> '' THEN now() ELSE net_seen_at END
+WHERE id = $8
 `
 
 type UpdateAgentStatusParams struct {
 	AgentVersion string      `json:"agent_version"`
 	OsVersion    string      `json:"os_version"`
 	Hostname     string      `json:"hostname"`
+	MachineUuid  string      `json:"machine_uuid"`
+	LocalIp      string      `json:"local_ip"`
+	Mac          string      `json:"mac"`
+	NetIface     string      `json:"net_iface"`
 	ID           pgtype.UUID `json:"id"`
 }
 
@@ -561,6 +591,10 @@ func (q *Queries) UpdateAgentStatus(ctx context.Context, arg UpdateAgentStatusPa
 		arg.AgentVersion,
 		arg.OsVersion,
 		arg.Hostname,
+		arg.MachineUuid,
+		arg.LocalIp,
+		arg.Mac,
+		arg.NetIface,
 		arg.ID,
 	)
 	return err

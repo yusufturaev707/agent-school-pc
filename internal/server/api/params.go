@@ -156,9 +156,10 @@ func nodePath(ctx context.Context, q *db.Queries, sc auth.Scope) (auth.Path, boo
 
 type deviceFunc func(w http.ResponseWriter, r *http.Request, u auth.User, d db.GetDeviceRow) error
 
-// device — {id} bo'yicha kompyuterni o'qiydi va foydalanuvchi uni ko'ra olishini tekshiradi.
-func (s *Server) device(fn deviceFunc) http.HandlerFunc {
-	return s.user(func(w http.ResponseWriter, r *http.Request, u auth.User) error {
+// device — {id} bo'yicha kompyuterni o'qiydi va foydalanuvchi uni ko'ra olishini (doira) hamda
+// `perms` dan kamida bittasiga egaligini tekshiradi.
+func (s *Server) device(fn deviceFunc, perms ...auth.Permission) http.HandlerFunc {
+	return s.perm(func(w http.ResponseWriter, r *http.Request, u auth.User) error {
 		id, err := store.ParseUUID(r.PathValue("id"))
 		if err != nil {
 			return errNotFound("Kompyuter topilmadi")
@@ -175,5 +176,5 @@ func (s *Server) device(fn deviceFunc) http.HandlerFunc {
 			return errForbidden("Bu kompyuterni ko'rishga ruxsat yo'q")
 		}
 		return fn(w, r, u, d)
-	})
+	}, perms...)
 }

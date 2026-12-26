@@ -218,6 +218,8 @@ func writeBatch(ctx context.Context, tx pgx.Tx, items []Item) ([]model.Dashboard
 			err = q.UpdateAgentStatus(ctx, db.UpdateAgentStatusParams{
 				ID: it.Dev.UUID, AgentVersion: truncate(s.AgentVersion, 32),
 				OsVersion: truncate(s.OSVersion, 255), Hostname: truncate(s.Hostname, 255),
+				MachineUuid: validUUID(s.MachineUUID), LocalIp: validIP(s.LocalIP),
+				Mac: validMAC(s.MAC), NetIface: truncate(s.NetIface, 128),
 			})
 		case it.Inventory != nil:
 			err = saveInventory(ctx, tx, q, it)
@@ -300,6 +302,11 @@ func saveInventory(ctx context.Context, tx pgx.Tx, q *db.Queries, it Item) error
 	inv := it.Inventory
 	if inv.Hardware != nil {
 		if _, err := SaveHardware(ctx, tx, it.Dev.UUID, inv.Hardware, it.TS, inv.Caps); err != nil {
+			return err
+		}
+	}
+	if inv.Peripherals != nil {
+		if err := SavePeripherals(ctx, q, it.Dev.UUID, inv.Peripherals, it.TS); err != nil {
 			return err
 		}
 	}

@@ -6,6 +6,7 @@
 SELECT dv.id, dv.school_id, dv.district_id, dv.region_id, dv.hostname, dv.os, dv.os_version,
        dv.agent_version, dv.condition, dv.status, dv.status_changed_at, dv.last_seen_at,
        dv.enrolled_at, dv.uninstalled_at,
+       dv.machine_uuid, dv.local_ip, dv.mac, dv.net_iface, dv.public_ip, dv.net_seen_at,
        s.name AS school_name, d.name AS district_name, r.name AS region_name
 FROM devices dv
 JOIN schools s   ON s.id = dv.school_id
@@ -24,13 +25,20 @@ WHERE device_id = @device_id AND time < @range_end AND end_time > @range_start
 ORDER BY time;
 
 -- name: StatusEventsInRange :many
-SELECT time, status FROM status_events
+SELECT time, status, reason FROM status_events
 WHERE device_id = @device_id AND time >= @range_start AND time < @range_end
 ORDER BY time;
 
 -- name: LastStatusBefore :one
 SELECT status FROM status_events
 WHERE device_id = @device_id AND time < @before
+ORDER BY time DESC
+LIMIT 1;
+
+-- name: LastStatusEvent :one
+-- Kompyuter hozirgi holatga nega o'tgan (reason: shutdown | sleep | timeout ...).
+SELECT time, status, reason FROM status_events
+WHERE device_id = @device_id
 ORDER BY time DESC
 LIMIT 1;
 
@@ -85,7 +93,7 @@ LIMIT 5000;
 -- ---------------------------------------------------------------- dasturlar, hardware
 
 -- name: ListSoftware :many
-SELECT name, version, publisher, installed_on
+SELECT name, version, publisher, installed_on, size_bytes, location, scope, icon_key
 FROM installed_software
 WHERE device_id = $1
 ORDER BY lower(name);
@@ -98,7 +106,7 @@ ORDER BY detected_at DESC
 LIMIT $2;
 
 -- name: ListComponents :many
-SELECT kind, serial, model, vendor, slot, capacity_bytes, first_seen_at, last_seen_at, removed_at
+SELECT kind, serial, model, vendor, slot, type, capacity_bytes, first_seen_at, last_seen_at, removed_at
 FROM hardware_components
 WHERE device_id = $1
 ORDER BY removed_at NULLS FIRST, kind, slot;

@@ -20,8 +20,10 @@ var (
 	reSHA256   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
+// requireRepublic — relizlar butun respublikaga tarqatiladi: amal faqat respublika darajasidagi
+// foydalanuvchiga ("updates.manage" ruxsati marshrutda tekshiriladi).
 func requireRepublic(u auth.User) error {
-	if u.Role != auth.LevelRepublic {
+	if u.Level != auth.LevelRepublic {
 		return errForbidden("Faqat respublika darajasidagi admin uchun")
 	}
 	return nil

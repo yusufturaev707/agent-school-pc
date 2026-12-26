@@ -53,7 +53,7 @@ type Config struct {
 // Defaults — standart qiymatlar.
 func Defaults() Config {
 	return Config{
-		Listen:            "127.0.0.1:8080",
+		Listen:            "127.0.0.1:5008",
 		DatabaseURL:       "postgres://school:school@localhost:5432/school",
 		DBMaxConns:        32,
 		RedisURL:          "redis://localhost:6379/0",

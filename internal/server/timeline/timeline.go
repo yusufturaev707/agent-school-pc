@@ -9,7 +9,8 @@
 //
 //	on               — yoniq va aloqa bor
 //	on_no_connection — yoniq, lekin aloqa yo'q edi (keyin bufer orqali bildik)
-//	off              — o'chiq
+//	off              — o'chiq (yoki uyquda)
+//	unknown          — aloqa uzilgan va kompyuter hali qaytmagan: yoniqmi yoki o'chiqmi, bilmaymiz
 package timeline
 
 import (
@@ -25,6 +26,7 @@ const (
 	StateOn             = "on"
 	StateOnNoConnection = "on_no_connection"
 	StateOff            = "off"
+	StateUnknown        = "unknown"
 )
 
 type Interval struct {
@@ -146,9 +148,30 @@ func Build(uptime, online []Interval, rangeStart, rangeEnd time.Time) []Segment 
 	return segments
 }
 
+// MarkUnknown — `since`dan keyingi "o'chiq" bo'laklarni "noma'lum" deb belgilaydi.
+//
+// Build uptime va aloqa bo'lmagan vaqtni "o'chiq" deb hisoblaydi. Bu agent qayta ulanib, buferini
+// yuborgandan keyin to'g'ri. Lekin aloqa kutilmaganda uzilib, kompyuter hali qaytmagan bo'lsa,
+// uning yoniq turgani ham mumkin (faqat internet yo'q) — "o'chiq" deyishga asos yo'q.
+func MarkUnknown(segments []Segment, since time.Time) []Segment {
+	out := make([]Segment, 0, len(segments)+1)
+	for _, s := range segments {
+		if s.State != StateOff || !s.End.After(since) {
+			out = append(out, s)
+			continue
+		}
+		if s.Start.Before(since) {
+			out = append(out, Segment{Start: s.Start, End: since, State: StateOff, Seconds: seconds(s.Start, since)})
+			s.Start = since
+		}
+		out = append(out, Segment{Start: s.Start, End: s.End, State: StateUnknown, Seconds: seconds(s.Start, s.End)})
+	}
+	return out
+}
+
 // Summarize — har holat bo'yicha jami soniyalar.
 func Summarize(segments []Segment) map[string]int64 {
-	totals := map[string]int64{StateOn: 0, StateOnNoConnection: 0, StateOff: 0}
+	totals := map[string]int64{StateOn: 0, StateOnNoConnection: 0, StateOff: 0, StateUnknown: 0}
 	for _, s := range segments {
 		totals[s.State] += s.Seconds
 	}

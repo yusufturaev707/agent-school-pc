@@ -224,6 +224,13 @@ type AgentUpdateEvent struct {
 	OccurredAt  time.Time   `json:"occurred_at"`
 }
 
+type AppIcon struct {
+	Sha256    string    `json:"sha256"`
+	Png       []byte    `json:"png"`
+	Generic   bool      `json:"generic"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type AppUsage struct {
 	Time        time.Time   `json:"time"`
 	EndTime     time.Time   `json:"end_time"`
@@ -265,6 +272,14 @@ type Device struct {
 	SoftwareHash    *string         `json:"software_hash"`
 	EnrolledAt      time.Time       `json:"enrolled_at"`
 	UninstalledAt   *time.Time      `json:"uninstalled_at"`
+	MachineUuid     *string         `json:"machine_uuid"`
+	LocalIp         *string         `json:"local_ip"`
+	Mac             *string         `json:"mac"`
+	NetIface        *string         `json:"net_iface"`
+	PublicIp        *string         `json:"public_ip"`
+	NetSeenAt       *time.Time      `json:"net_seen_at"`
+	PeripheralsHash *string         `json:"peripherals_hash"`
+	PeripheralsAt   *time.Time      `json:"peripherals_at"`
 }
 
 type DeviceAlert struct {
@@ -281,6 +296,49 @@ type DeviceAlert struct {
 	ReceivedAt time.Time       `json:"received_at"`
 	ResolvedAt *time.Time      `json:"resolved_at"`
 	ResolvedBy *int32          `json:"resolved_by"`
+}
+
+type DeviceAppIcon struct {
+	DeviceID  pgtype.UUID `json:"device_id"`
+	Key       string      `json:"key"`
+	Sha256    string      `json:"sha256"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+type DeviceHwProfile struct {
+	DeviceID   pgtype.UUID `json:"device_id"`
+	CpuVendor  string      `json:"cpu_vendor"`
+	CpuGen     string      `json:"cpu_gen"`
+	CpuGenSort int32       `json:"cpu_gen_sort"`
+	CpuModel   string      `json:"cpu_model"`
+	GpuModel   string      `json:"gpu_model"`
+	GpuVendor  string      `json:"gpu_vendor"`
+	GpuType    string      `json:"gpu_type"`
+	RamGb      *int32      `json:"ram_gb"`
+	RamType    string      `json:"ram_type"`
+	DiskType   string      `json:"disk_type"`
+	DiskGb     *int32      `json:"disk_gb"`
+	HasCamera  *bool       `json:"has_camera"`
+	Logic      int16       `json:"logic"`
+	UpdatedAt  time.Time   `json:"updated_at"`
+}
+
+type DevicePeripheral struct {
+	DeviceID           pgtype.UUID `json:"device_id"`
+	Key                string      `json:"key"`
+	Kind               string      `json:"kind"`
+	Name               string      `json:"name"`
+	Vendor             string      `json:"vendor"`
+	Serial             string      `json:"serial"`
+	Bus                string      `json:"bus"`
+	UsbID              string      `json:"usb_id"`
+	CapacityBytes      *int64      `json:"capacity_bytes"`
+	Detail             string      `json:"detail"`
+	Connected          bool        `json:"connected"`
+	FirstSeenAt        time.Time   `json:"first_seen_at"`
+	LastConnectedAt    time.Time   `json:"last_connected_at"`
+	LastDisconnectedAt *time.Time  `json:"last_disconnected_at"`
+	ConnectCount       int32       `json:"connect_count"`
 }
 
 type District struct {
@@ -302,6 +360,7 @@ type HardwareComponent struct {
 	FirstSeenAt   time.Time   `json:"first_seen_at"`
 	LastSeenAt    time.Time   `json:"last_seen_at"`
 	RemovedAt     *time.Time  `json:"removed_at"`
+	Type          string      `json:"type"`
 }
 
 type InstalledSoftware struct {
@@ -310,6 +369,20 @@ type InstalledSoftware struct {
 	Version     string      `json:"version"`
 	Publisher   string      `json:"publisher"`
 	InstalledOn string      `json:"installed_on"`
+	SizeBytes   *int64      `json:"size_bytes"`
+	Location    string      `json:"location"`
+	Scope       string      `json:"scope"`
+	IconKey     string      `json:"icon_key"`
+}
+
+type PeripheralEvent struct {
+	ID       int64       `json:"id"`
+	DeviceID pgtype.UUID `json:"device_id"`
+	Time     time.Time   `json:"time"`
+	Key      string      `json:"key"`
+	Kind     string      `json:"kind"`
+	Name     string      `json:"name"`
+	Action   string      `json:"action"`
 }
 
 type PowerEvent struct {
@@ -325,11 +398,25 @@ type Region struct {
 	Name string `json:"name"`
 }
 
+type Role struct {
+	ID          int32     `json:"id"`
+	Code        *string   `json:"code"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Level       UserRole  `json:"level"`
+	Permissions []string  `json:"permissions"`
+	IsSystem    bool      `json:"is_system"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 type School struct {
-	ID         int32  `json:"id"`
-	DistrictID int32  `json:"district_id"`
-	Code       string `json:"code"`
-	Name       string `json:"name"`
+	ID         int32    `json:"id"`
+	DistrictID int32    `json:"district_id"`
+	Code       string   `json:"code"`
+	Name       string   `json:"name"`
+	Latitude   *float64 `json:"latitude"`
+	Longitude  *float64 `json:"longitude"`
 }
 
 type SoftwareChange struct {
@@ -372,14 +459,18 @@ type UptimeSample struct {
 }
 
 type User struct {
-	ID           int32     `json:"id"`
-	Username     string    `json:"username"`
-	PasswordHash string    `json:"password_hash"`
-	FullName     string    `json:"full_name"`
-	Role         UserRole  `json:"role"`
-	RegionID     *int16    `json:"region_id"`
-	DistrictID   *int32    `json:"district_id"`
-	SchoolID     *int32    `json:"school_id"`
-	IsActive     bool      `json:"is_active"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           int32      `json:"id"`
+	Username     string     `json:"username"`
+	PasswordHash string     `json:"password_hash"`
+	FullName     string     `json:"full_name"`
+	Role         UserRole   `json:"role"`
+	RegionID     *int16     `json:"region_id"`
+	DistrictID   *int32     `json:"district_id"`
+	SchoolID     *int32     `json:"school_id"`
+	IsActive     bool       `json:"is_active"`
+	CreatedAt    time.Time  `json:"created_at"`
+	RoleID       int32      `json:"role_id"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	LastLoginAt  *time.Time `json:"last_login_at"`
+	TokenVersion int32      `json:"token_version"`
 }

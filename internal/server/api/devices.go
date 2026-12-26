@@ -19,11 +19,27 @@ import (
 
 // ---------------------------------------------------------------- kartochka
 
+// deviceCard — status_reason hozirgi holatning sababi (presence.Reason*); bo'sh — noma'lum.
+// Masalan, status=offline + status_reason=sleep — kompyuter uyqu rejimida.
+type deviceCard struct {
+	db.GetDeviceRow
+	StatusReason string `json:"status_reason"`
+}
+
 func (s *Server) getDevice(w http.ResponseWriter, r *http.Request, _ auth.User, d db.GetDeviceRow) error {
+	card := deviceCard{GetDeviceRow: d}
 	if live := s.Presence.Live(r.Context(), []string{store.UUIDString(d.ID)}); live[0] != "" {
-		d.Status = db.DeviceStatus(live[0])
+		card.Status = db.DeviceStatus(live[0])
 	}
-	return writeJSON(w, http.StatusOK, d)
+	last, err := s.q().LastStatusEvent(r.Context(), d.ID)
+	if err != nil && !store.IsNoRows(err) {
+		return err
+	}
+	// Hodisa DB'ga ~10s kechikib yoziladi: jonli holatga mos kelmasa, sababi hali ma'lum emas
+	if err == nil && last.Status == card.Status {
+		card.StatusReason = last.Reason
+	}
+	return writeJSON(w, http.StatusOK, card)
 }
 
 func (s *Server) patchDevice(w http.ResponseWriter, r *http.Request, _ auth.User, d db.GetDeviceRow) error {
@@ -49,7 +65,15 @@ type powerEvent struct {
 	Kind string    `json:"kind"`
 }
 
-// timeline — daqiqa aniqligidagi segmentlar: on / on_no_connection / off. Oraliq <= 31 kun.
+type statusEvent struct {
+	Time   time.Time       `json:"time"`
+	Status db.DeviceStatus `json:"status"`
+	Reason string          `json:"reason"`
+}
+
+// timeline — daqiqa aniqligidagi segmentlar: on / on_no_connection / off / unknown. Oraliq <= 31 kun.
+// status_events — server ko'rgan aloqa o'zgarishlari sababi bilan: kompyuter o'chiq turganda uning
+// power hodisasi hali kelmagan bo'lishi mumkin, sababini esa server biladi.
 func (s *Server) timeline(w http.ResponseWriter, r *http.Request, _ auth.User, d db.GetDeviceRow) error {
 	start, end, err := parseRange(r, 31)
 	if err != nil {
@@ -61,6 +85,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request, _ auth.User, d
 	if !end.After(start) {
 		return writeJSON(w, http.StatusOK, map[string]any{
 			"segments": []timeline.Segment{}, "totals": timeline.Summarize(nil), "power_events": []powerEvent{},
+			"status_events": []statusEvent{},
 		})
 	}
 
@@ -87,10 +112,16 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request, _ auth.User, d
 		uptime[i] = timeline.Interval{Start: row.Time, End: row.EndTime}
 	}
 	events := make([]timeline.StatusEvent, len(statusRows))
+	status := make([]statusEvent, len(statusRows))
 	for i, row := range statusRows {
 		events[i] = timeline.StatusEvent{Time: row.Time, Status: string(row.Status)}
+		status[i] = statusEvent{row.Time, row.Status, row.Reason}
 	}
 	segments := timeline.Build(uptime, timeline.OnlineIntervals(events, string(initial), start, end), start, end)
+	// Aloqa uzilgan va hali tiklanmagan: shundan keyingi vaqt haqida ma'lumot yo'q
+	if d.Status == db.DeviceStatusNoConnection && d.StatusChangedAt != nil {
+		segments = timeline.MarkUnknown(segments, *d.StatusChangedAt)
+	}
 	if segments == nil {
 		segments = []timeline.Segment{}
 	}
@@ -99,7 +130,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request, _ auth.User, d
 		power[i] = powerEvent{row.Time, row.Kind}
 	}
 	return writeJSON(w, http.StatusOK, map[string]any{
-		"segments": segments, "totals": timeline.Summarize(segments), "power_events": power,
+		"segments": segments, "totals": timeline.Summarize(segments), "power_events": power, "status_events": status,
 	})
 }
 
@@ -264,11 +295,8 @@ func (s *Server) resolveAlert(w http.ResponseWriter, r *http.Request, u auth.Use
 
 // ---------------------------------------------------------------- boshqaruv
 
-// uninstallCode — bir martalik, imzolangan o'chirish ruxsat kodi. Faqat respublika/viloyat admini beradi.
+// uninstallCode — bir martalik, imzolangan o'chirish ruxsat kodi ("devices.uninstall" ruxsati bilan).
 func (s *Server) uninstallCode(w http.ResponseWriter, r *http.Request, u auth.User, d db.GetDeviceRow) error {
-	if u.Role != auth.LevelRepublic && u.Role != auth.LevelRegion {
-		return errForbidden("Uninstall kodi berish huquqi yo'q")
-	}
 	nonce := auth.RandomString(12)
 	expires := time.Now().Add(s.UninstallCodeTTL).Truncate(time.Second)
 	userID := u.ID

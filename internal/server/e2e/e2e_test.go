@@ -127,7 +127,7 @@ func setup(t *testing.T) *env {
 	e.exec(`INSERT INTO regions (code, name) VALUES ('r` + e.suffix + `', 'Test viloyat')`)
 	e.exec(`INSERT INTO districts (region_id, code, name) SELECT id, 'd1', 'Test tuman' FROM regions WHERE code = 'r` + e.suffix + `'`)
 	e.exec(`INSERT INTO schools (district_id, code, name) SELECT d.id, 's1', 'Test maktab' FROM districts d JOIN regions r ON r.id = d.region_id WHERE r.code = 'r` + e.suffix + `'`)
-	e.exec(`INSERT INTO users (username, password_hash, full_name, role) VALUES ($1, $2, 'Admin', 'republic')`, "admin"+e.suffix, hash)
+	e.exec(`INSERT INTO users (username, password_hash, full_name, role, role_id) VALUES ($1, $2, 'Admin', 'republic', (SELECT id FROM roles WHERE code = 'admin'))`, "admin"+e.suffix, hash)
 
 	var login struct {
 		AccessToken string `json:"access_token"`
@@ -723,7 +723,7 @@ func TestAnalytics(t *testing.T) {
 	// 6) RBAC: boshqa viloyat foydalanuvchisi bu hududni ko'rmaydi, o'z doirasida esa 0 kompyuter
 	e.exec(`INSERT INTO regions (code, name) VALUES ($1, 'Boshqa viloyat')`, "o"+e.suffix)
 	hash, _ := auth.HashPassword("region-password-1")
-	e.exec(`INSERT INTO users (username, password_hash, role, region_id) SELECT $1, $2, 'region', id FROM regions WHERE code = $3`, "reg"+e.suffix, hash, "o"+e.suffix)
+	e.exec(`INSERT INTO users (username, password_hash, role, role_id, region_id) SELECT $1, $2, 'region', (SELECT id FROM roles WHERE code = 'region'), id FROM regions WHERE code = $3`, "reg"+e.suffix, hash, "o"+e.suffix)
 	var login struct {
 		AccessToken string `json:"access_token"`
 	}
@@ -804,7 +804,7 @@ func TestGeo(t *testing.T) {
 	// RBAC: boshqa viloyat foydalanuvchisi bu maktabni ko'rmaydi va o'zgartira olmaydi
 	e.exec(`INSERT INTO regions (code, name) VALUES ($1, 'Boshqa viloyat')`, "g"+e.suffix)
 	hash, _ := auth.HashPassword("region-password-1")
-	e.exec(`INSERT INTO users (username, password_hash, role, region_id) SELECT $1, $2, 'region', id FROM regions WHERE code = $3`, "geo"+e.suffix, hash, "g"+e.suffix)
+	e.exec(`INSERT INTO users (username, password_hash, role, role_id, region_id) SELECT $1, $2, 'region', (SELECT id FROM roles WHERE code = 'region'), id FROM regions WHERE code = $3`, "geo"+e.suffix, hash, "g"+e.suffix)
 	var login struct {
 		AccessToken string `json:"access_token"`
 	}
@@ -871,7 +871,7 @@ func TestOrg(t *testing.T) {
 	// --- huquqlar: viloyat admini o'z viloyatida ishlaydi, boshqasida — yo'q
 	login := func(user, role, col string, id int32) string {
 		hash, _ := auth.HashPassword("org-password-123")
-		e.exec(fmt.Sprintf(`INSERT INTO users (username, password_hash, role, %s) VALUES ($1, $2, $3, $4)`, col), user+e.suffix, hash, role, id)
+		e.exec(fmt.Sprintf(`INSERT INTO users (username, password_hash, role, role_id, %s) VALUES ($1, $2, $3::user_role, (SELECT id FROM roles WHERE code = $3::text), $4)`, col), user+e.suffix, hash, role, id)
 		var l struct {
 			AccessToken string `json:"access_token"`
 		}
@@ -1548,7 +1548,7 @@ func TestDistrictStats(t *testing.T) {
 	// Boshqa viloyat foydalanuvchisi: bu viloyat — 403, o'z doirasi — bo'sh
 	e.exec(`INSERT INTO regions (code, name) VALUES ($1, 'Boshqa viloyat')`, "q"+e.suffix)
 	hash, _ := auth.HashPassword("region-password-1")
-	e.exec(`INSERT INTO users (username, password_hash, role, region_id) SELECT $1, $2, 'region', id FROM regions WHERE code = $3`, "dst"+e.suffix, hash, "q"+e.suffix)
+	e.exec(`INSERT INTO users (username, password_hash, role, role_id, region_id) SELECT $1, $2, 'region', (SELECT id FROM roles WHERE code = 'region'), id FROM regions WHERE code = $3`, "dst"+e.suffix, hash, "q"+e.suffix)
 	var login struct {
 		AccessToken string `json:"access_token"`
 	}

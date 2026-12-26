@@ -11,9 +11,16 @@
 # "change-me" bilan boshlanadigan qiymatlar bilan server ishga tushmaydi.
 
 # Go server faqat lokal tinglaydi — tashqariga nginx chiqaradi (443).
-listen: 127.0.0.1:8080
+listen: 127.0.0.1:5008
 
-database_url: postgres://school:change-me-db-password@localhost:5432/school
+# PostgreSQL (+TimescaleDB) boshqa serverda bo'lsa: DB_SERVER_IP — o'sha server manzili.
+#   sslmode=require  — DB serverda SSL yoqilgan bo'lsa (tavsiya etiladi, ayniqsa ochiq tarmoqda);
+#   sslmode=disable  — faqat ishonchli ichki (private) tarmoqda.
+# Parolda @ : / ? # % kabi belgilar bo'lsa, URL-kodlang (masalan @ -> %40).
+# PgBouncer (transaction rejimi) orqali ulansangiz, oxiriga &default_query_exec_mode=cache_describe
+# qo'shing, aks holda "prepared statement ... already exists" xatosi chiqadi. Masalan:
+#   postgres://school:PAROL@PGBOUNCER_IP:6432/school?sslmode=prefer&default_query_exec_mode=cache_describe
+database_url: postgres://school:change-me-db-password@DB_SERVER_IP:5432/school?sslmode=require
 db_max_conns: 32
 redis_url: redis://localhost:6379/0
 

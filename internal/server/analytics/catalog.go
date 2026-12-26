@@ -127,7 +127,7 @@ var metrics = []*metric{
 	{ID: "offline", Label: "O'chiq", Unit: UnitCount, Source: "devices",
 		Desc: "To'g'ri o'chirilgan", expr: "count(*) FILTER (WHERE d.status = 'offline')"},
 	{ID: "no_connection", Label: "Aloqa yo'q", Unit: UnitCount, Source: "devices",
-		Desc: "Yoniq bo'lishi mumkin, lekin aloqa yo'q", expr: "count(*) FILTER (WHERE d.status = 'no_connection')"},
+		Desc: "Aloqa kutilmaganda uzilgan: yoniq yoki o'chiqligi noma'lum", expr: "count(*) FILTER (WHERE d.status = 'no_connection')"},
 	{ID: "online_pct", Label: "Onlayn ulushi", Unit: UnitPercent, Source: "devices",
 		Desc: "Onlayn kompyuterlar foizi",
 		expr: "round(100.0 * count(*) FILTER (WHERE d.status = 'online') / NULLIF(count(*), 0), 1)"},
