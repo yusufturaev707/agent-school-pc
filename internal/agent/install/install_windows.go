@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -36,7 +37,8 @@ func Install(paths platform.Paths, agentVersion string) error {
 	if err := paths.EnsureDirs(); err != nil {
 		return err
 	}
-	if err := writeInitialState(paths, agentVersion); err != nil {
+	current, err := writeInitialState(paths, agentVersion)
+	if err != nil {
 		return err
 	}
 
@@ -59,7 +61,7 @@ func Install(paths platform.Paths, agentVersion string) error {
 	defer guardian.Close()
 
 	// 2) Collector — NT SERVICE\SchoolAgent virtual account (administrator emas)
-	collector, err := ensureService(m, platform.CollectorService, update.CollectorCommandLine(paths, agentVersion), mgr.Config{
+	collector, err := ensureService(m, platform.CollectorService, update.CollectorCommandLine(paths, current), mgr.Config{
 		DisplayName:      "School Device Agent",
 		Description:      "Maktab kompyuteri nazorat agenti: inventar, yoqilish/o'chirish va dasturlardan foydalanish statistikasi.",
 		StartType:        mgr.StartAutomatic,
@@ -264,6 +266,9 @@ func Teardown(paths platform.Paths) error {
 		}
 	}
 
+	// Xizmatlar yo'q — Guardian Helper'larni endi qayta ishga tushirmaydi
+	StopHelpers(paths.InstallDir)
+
 	// Himoyani olib, administratorlarga to'liq huquq beramiz — o'chirish mumkin bo'lsin
 	const open = "D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 	for _, dir := range []string{paths.DataDir, paths.InstallDir} {
@@ -272,5 +277,92 @@ func Teardown(paths platform.Paths) error {
 		}
 	}
 	errs = append(errs, os.RemoveAll(paths.DataDir))
+	return errors.Join(errs...)
+}
+
+// StopHelpers — foydalanuvchi sessiyalaridagi Helper'larni (agent.exe --helper) to'xtatadi.
+// Aks holda ular logoff'gacha ishlab, versions\...\agent.exe ni band qilib turadi va
+// uninstaller o'rnatish papkasini to'liq o'chira olmaydi. Helper'lar boshqa foydalanuvchi
+// nomidan ishlaydi: ularni ochish uchun administratorning SeDebugPrivilege'i yoqiladi.
+//
+// Imkon qadar ishlaydi va xato qaytarmaydi: boshqa dasturning "agent.exe"si ochilmasa ham,
+// Helper to'xtamasa ham o'chirish davom etadi (eng yomoni — fayl qayta yuklashgacha qoladi).
+// To'xtatilgan Helper'lar soni qaytariladi.
+func StopHelpers(installDir string) int {
+	_ = enablePrivilege("SeDebugPrivilege")
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(snap)
+
+	self := uint32(os.Getpid())
+	stopped := 0
+	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		if e.ProcessID == self || !strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), platform.AgentBinary) {
+			continue
+		}
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, e.ProcessID)
+		if err != nil {
+			continue
+		}
+		if insideDir(processImage(h), installDir) && windows.TerminateProcess(h, 0) == nil {
+			_, _ = windows.WaitForSingleObject(h, 5000) // fayl qulfi bo'shashini kutamiz
+			stopped++
+		}
+		windows.CloseHandle(h)
+	}
+	return stopped
+}
+
+func processImage(h windows.Handle) string {
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// insideDir — path dir ichidami (Windows'da katta-kichik harf farqsiz).
+func insideDir(path, dir string) bool {
+	if path == "" {
+		return false
+	}
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func enablePrivilege(name string) error {
+	var tok windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &tok); err != nil {
+		return err
+	}
+	defer tok.Close()
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
+		return err
+	}
+	tp := windows.Tokenprivileges{PrivilegeCount: 1}
+	tp.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
+	return windows.AdjustTokenPrivileges(tok, false, &tp, 0, nil, nil)
+}
+
+// PrepareUpgrade — installer ustidan o'rnatishdan (yangilashdan) oldin chaqiradi: xizmatlar va
+// Helper'lar to'xtatiladi, shunda installer band bo'lmagan fayllarni almashtira oladi.
+// Keyin "guardian install" xizmatlarni yangilab, qayta ishga tushiradi.
+func PrepareUpgrade(paths platform.Paths) error {
+	if !platform.IsAdmin() {
+		return ErrNotAdmin
+	}
+	var errs []error
+	// Avval Guardian (aks holda watchdog Collector'ni qayta ishga tushiradi)
+	for _, name := range []string{platform.GuardianService, platform.CollectorService} {
+		if err := svcctl.Stop(name, 30*time.Second); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+	}
+	StopHelpers(paths.InstallDir)
 	return errors.Join(errs...)
 }

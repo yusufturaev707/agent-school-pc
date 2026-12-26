@@ -120,6 +120,9 @@ func (g *Guardian) watchdog() {
 		return
 	}
 	if !st.Running {
+		if g.installer.RecentlyRestarted() {
+			return // update/rollback: Collector'ni o'zimiz qayta ishga tushiryapmiz — tamper emas
+		}
 		g.Log.Warn("collector to'xtagan — qayta ishga tushirilmoqda")
 		g.tamper("collector_stopped", "Guardian collector'ni qayta ishga tushirdi")
 		if err := svcctl.Start(platform.CollectorService); err != nil {

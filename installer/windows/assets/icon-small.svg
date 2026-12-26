@@ -1,0 +1,11 @@
+<!-- Belgining 16-40 px uchun soddalashtirilgan ko'rinishi: mayda qismlarsiz, yirikroq shakllar. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="7" fill="#3949ab"/>
+  <path d="M12 23h8v3h3v2H9v-2h3z" fill="#fff"/>
+  <rect x="3" y="5" width="26" height="18" rx="2.5" fill="#fff"/>
+  <path d="M10 14v4c0 1.5 2.7 2.5 6 2.5s6-1 6-2.5v-4l-6 2.5z" fill="#6f7fdc"/>
+  <path d="M16 7.5 6 11.75l10 4.25 10-4.25z" fill="#1b2566"/>
+  <circle cx="25" cy="24" r="7" fill="#fff"/>
+  <circle cx="25" cy="24" r="5.75" fill="#1b9e44"/>
+  <path d="M22.3 24.2l1.9 1.9 3.5-3.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

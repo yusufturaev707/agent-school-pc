@@ -1,12 +1,16 @@
 package collector
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"time"
 
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/ipc"
+	"github.com/yusufturaev707/agent-school-pc/internal/agent/platform"
+	"github.com/yusufturaev707/agent-school-pc/internal/agent/svcrun"
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/usage"
 	"github.com/yusufturaev707/agent-school-pc/pkg/protocol"
 )
@@ -47,7 +51,8 @@ func (c *Collector) serveHelpers(ctx context.Context) error {
 
 func (c *Collector) handleHelper(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
-	clean := false // Helper "bye" yubordimi (logoff / o'chirish)?
+	ended := sessionEnded(conn) // ulanish uzilgach seansni bilib bo'lmaydi — hozir aniqlab olamiz
+	clean := false              // Helper "bye" yubordimi (logoff / o'chirish)?
 	sc := ipc.LineReader(conn)
 	for sc.Scan() {
 		var msg usage.Message
@@ -60,14 +65,103 @@ func (c *Collector) handleHelper(ctx context.Context, conn net.Conn) {
 			c.Log.Debug("helper ulandi", "pid", msg.PID)
 		case "usage":
 			c.acceptSessions(msg.Sessions)
+		case "icon":
+			c.acceptIcon(msg.Icon)
 		case "bye":
 			clean = true
 		}
 	}
-	// Collector o'zi to'xtayotgan bo'lsa — bu tamper emas
-	if !clean && ctx.Err() == nil {
+	if errors.Is(sc.Err(), bufio.ErrTooLong) {
+		c.Log.Warn("helper'dan juda uzun xabar") // ulanishni o'zimiz uzyapmiz — Helper tirik
+		return
+	}
+	if clean {
+		return
+	}
+	gone := time.Now()
+	exit := helperExit{Gone: gone, SessionEnded: ended, ShutdownRequested: platform.ShutdownRequested, ShuttingDown: svcrun.IsShuttingDown}
+	switch reason := exit.wait(ctx, helperGoneGrace, helperGoneCheck); reason {
+	case "":
 		c.Log.Warn("helper kutilmaganda uzildi")
-		c.tamper("helper_killed", "Helper jarayoni 'bye' xabarisiz to'xtadi")
+		c.tamperSince("helper_killed", "Helper jarayoni 'bye' xabarisiz to'xtadi", gone)
+	default:
+		c.Log.Info("helper xayrlashmay to'xtadi — ogohlantirish shart emas", "reason", reason)
+	}
+}
+
+const (
+	// Helper uzilgach shuncha vaqt "seans tugayaptimi?" deb kutamiz. Windows dasturlarni seans
+	// yopilishidan bir necha soniya OLDIN to'xtatadi, shuning uchun darhol xulosa qilib bo'lmaydi.
+	helperGoneGrace = 20 * time.Second
+	helperGoneCheck = 2 * time.Second
+	// "Shut down" bosilgandan Helper to'xtaguncha o'tishi mumkin bo'lgan vaqt: boshqa dastur
+	// "saqlansinmi?" deb so'rab turgan bo'lishi mumkin
+	helperShutdownLookback = 2 * time.Minute
+)
+
+// helperExit — "bye"siz uzilgan Helper: uni kimdir o'ldirdimi yoki seansning o'zi tugadimi?
+//
+// O'chirish, qayta yuklash va hisobdan chiqishda Windows seansdagi HAMMA dasturni to'xtatadi.
+// Bu himoya buzilishi emas. Foydalanuvchi ishlab turgan seansda Helper'ning o'zi yo'qolsa —
+// bu ogohlantirish.
+type helperExit struct {
+	Gone              time.Time
+	SessionEnded      func() bool                            // Helper ishlagan seans yopildimi (nil — bilib bo'lmaydi)
+	ShutdownRequested func(from, to time.Time) (bool, error) // nil — Linux/macOS
+	ShuttingDown      func() bool
+}
+
+// wait — sabab topilsa uni darhol qaytaradi; grace ichida topilmasa bo'sh satr (o'ldirilgan).
+func (h helperExit) wait(ctx context.Context, grace, every time.Duration) string {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		// Tartib muhim: Fast Startup'da kompyuter shu kutish o'rtasida muzlab, ertasi kuni davom etishi
+		// mumkin. Shuning uchun avval sabab qidiriladi, vaqt tugagani keyin tekshiriladi.
+		if reason := h.reason(ctx); reason != "" {
+			return reason
+		}
+		if time.Since(h.Gone) >= grace {
+			return ""
+		}
+		select {
+		case <-ctx.Done():
+		case <-t.C:
+		}
+	}
+}
+
+func (h helperExit) reason(ctx context.Context) string {
+	switch {
+	case ctx.Err() != nil:
+		return "collector to'xtayapti"
+	case h.ShuttingDown != nil && h.ShuttingDown():
+		return "kompyuter o'chyapti"
+	case h.SessionEnded != nil && h.SessionEnded():
+		return "foydalanuvchi seansi tugadi"
+	}
+	if h.ShutdownRequested != nil {
+		if yes, err := h.ShutdownRequested(h.Gone.Add(-helperShutdownLookback), time.Now()); err == nil && yes {
+			return "kompyuterni o'chirish so'ralgan"
+		}
+	}
+	return ""
+}
+
+// sessionEnded — shu ulanishdagi Helper seansi yopilganini tekshiruvchi funksiya.
+// nil — seansni ko'rib bo'lmaydi (Linux/macOS yoki ruxsat yo'q): bu holda "seans yo'q" degan javobga
+// ishonib bo'lmaydi, aks holda haqiqiy o'ldirish ham ogohlantirishsiz qolardi.
+func sessionEnded(conn net.Conn) func() bool {
+	session, ok := ipc.ClientSession(conn)
+	if !ok {
+		return nil
+	}
+	if on, err := platform.SessionLoggedOn(session); err != nil || !on {
+		return nil
+	}
+	return func() bool {
+		on, err := platform.SessionLoggedOn(session)
+		return err == nil && !on
 	}
 }
 

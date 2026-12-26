@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -41,6 +42,7 @@ const (
 	readBatch      = 100              // buferdan bir martada o'qiladigan yozuvlar
 	readBatchBytes = 512 * 1024       //
 	ackTimeout     = 60 * time.Second // shuncha vaqt ack kelmasa — qayta yuboramiz
+	suspendFlush   = 20               // uyqu / o'chish oldidan yuboriladigan hodisalar (ko'pi bilan)
 )
 
 // Options — klient sozlamalari.
@@ -60,9 +62,56 @@ type Options struct {
 
 type Client struct {
 	opts Options
+
+	mu       sync.Mutex
+	pause    *pause        // nil emas — kompyuter uxlayapti yoki o'chyapti: ulanmaymiz
+	pauseSig chan struct{} // ishlayotgan session'ga "pause o'zgardi" signali
 }
 
-func New(opts Options) *Client { return &Client{opts: opts} }
+// pause — ulanish ataylab yopilgan holat (Suspend'dan Resume'gacha).
+type pause struct {
+	reason  string // protocol.CloseReason*
+	resumed chan struct{}
+}
+
+func New(opts Options) *Client {
+	return &Client{opts: opts, pauseSig: make(chan struct{}, 1)}
+}
+
+// Suspend — kompyuter hozir uxlaydi yoki o'chadi: ulanishni shu sabab bilan yopamiz va
+// Resume'gacha qayta ulanmaymiz (aks holda server uni yana "online" deb belgilardi).
+// Kutmaydi — yopishni session goroutine'i bajaradi.
+func (c *Client) Suspend(reason string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pause != nil {
+		return
+	}
+	c.pause = &pause{reason: reason, resumed: make(chan struct{})}
+	select {
+	case c.pauseSig <- struct{}{}:
+	default:
+	}
+}
+
+// Resume — kompyuter uyg'ondi: darhol qayta ulanamiz.
+func (c *Client) Resume() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pause != nil {
+		close(c.pause.resumed)
+		c.pause = nil
+	}
+}
+
+func (c *Client) paused() *pause {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pause
+}
+
+// errPaused — ulanish Suspend tufayli yopildi (xato emas).
+var errPaused = errors.New("kompyuter uyquga ketmoqda yoki o'chmoqda")
 
 // errAuthRejected — server tokenni rad etdi (kompyuter o'chirilgan yoki token noto'g'ri).
 var errAuthRejected = errors.New("server tokenni rad etdi")
@@ -71,10 +120,21 @@ var errAuthRejected = errors.New("server tokenni rad etdi")
 func (c *Client) Run(ctx context.Context) error {
 	backoff := minBackoff
 	for {
+		if p := c.paused(); p != nil {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-p.resumed:
+			}
+			backoff = minBackoff
+		}
 		started := time.Now()
 		err := c.session(ctx)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if errors.Is(err, errPaused) {
+			continue
 		}
 		if time.Since(started) > stableAfter {
 			backoff = minBackoff
@@ -141,8 +201,21 @@ func (c *Client) session(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			c.closeGracefully(conn)
+			c.closeGracefully(conn, c.stopReason())
 			return nil
+
+		case <-c.pauseSig:
+			p := c.paused()
+			if p == nil {
+				continue // eski signal: kompyuter allaqachon uyg'ongan
+			}
+			// Muzlashgacha 2–4 soniya bor: yangi hodisalarni ("shutdown") yuboramiz va yopamiz.
+			// Buferda ko'p narsa yig'ilgan bo'lsa kutmaymiz — ular yo'qolmaydi, keyin ketadi.
+			if err := s.fillUpTo(ctx, len(s.inflight)+suspendFlush); err != nil {
+				return err
+			}
+			c.closeGracefully(conn, p.reason)
+			return errPaused
 
 		case err := <-readErr:
 			return err
@@ -252,12 +325,16 @@ func (c *Client) pingLoop(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-// closeGracefully — kompyuter o'chayotganini yoki faqat agent to'xtayotganini serverga aytamiz.
-func (c *Client) closeGracefully(conn *websocket.Conn) {
-	reason := protocol.CloseReasonAgentStop
+// stopReason — agent to'xtayapti: kompyuter o'chayotgani uchunmi yoki faqat agentning o'zimi.
+func (c *Client) stopReason() string {
 	if c.opts.IsShutdown != nil && c.opts.IsShutdown() {
-		reason = protocol.CloseReasonShutdown
+		return protocol.CloseReasonShutdown
 	}
+	return protocol.CloseReasonAgentStop
+}
+
+// closeGracefully — ulanishni sababi bilan yopadi: server holatni shundan biladi.
+func (c *Client) closeGracefully(conn *websocket.Conn, reason string) {
 	done := make(chan struct{})
 	go func() {
 		_ = conn.Close(websocket.StatusNormalClosure, reason)
@@ -286,9 +363,12 @@ func (s *sender) write(ctx context.Context, data []byte) error {
 }
 
 // fill — buferdan keyingi xabarlarni ack kutilayotganlar soni limitigacha yuboradi.
-func (s *sender) fill(ctx context.Context) error {
-	for len(s.inflight) < maxInflight {
-		recs, err := s.c.opts.Buffer.ReadAfter(s.cursor, min(readBatch, maxInflight-len(s.inflight)), readBatchBytes)
+func (s *sender) fill(ctx context.Context) error { return s.fillUpTo(ctx, maxInflight) }
+
+func (s *sender) fillUpTo(ctx context.Context, limit int) error {
+	limit = min(limit, maxInflight)
+	for len(s.inflight) < limit {
+		recs, err := s.c.opts.Buffer.ReadAfter(s.cursor, min(readBatch, limit-len(s.inflight)), readBatchBytes)
 		if err != nil {
 			return fmt.Errorf("bufer: %w", err)
 		}

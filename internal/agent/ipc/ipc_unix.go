@@ -51,3 +51,6 @@ func Dial(ctx context.Context, endpoint string) (net.Conn, error) {
 	var d net.Dialer
 	return d.DialContext(ctx, "unix", socketPath(endpoint))
 }
+
+// ClientSession — faqat Windows seanslari uchun.
+func ClientSession(net.Conn) (uint32, bool) { return 0, false }

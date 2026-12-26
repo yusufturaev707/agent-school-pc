@@ -79,7 +79,14 @@ dist\installer\SchoolAgentSetup-1.0.0.exe     <- maktablarga shu fayl tarqatilad
 Kod imzolash sertifikati (`.pfx`) bo'lsa, oxiriga `-CertPfx C:\certs\code.pfx -CertPassword 'PAROL'` qo'shing.
 Shunda `agent.exe`, `guardian.exe` va installerning o'zi ham imzolanadi.
 
-> **Token xavfsizligi.** Token installer ichiga yoziladi. Installer kimning qo'liga tushsa, u
+`-ApiUrl` va `-EnrollToken` ikkalasi ham majburiy: installer ularni oynada so'ramaydi va ko'rsatmaydi.
+
+Installer belgisi (maktab kompyuteri va nazorat qalqoni) `installer/windows/assets/` da: `setup.ico` faylning
+o'ziga, `wizard-small.png` va `wizard-side.png` o'rnatish oynasiga qo'yiladi. Chizma manbasi `icon.svg`
+(16–40 px uchun soddaroq `icon-small.svg`). Belgini almashtirsangiz, shu fayllarni yangilab installerni qayta yig'ing.
+
+> **Token xavfsizligi.** Token installer ichiga yoziladi (oynada ko'rinmaydi, lekin faylning ichida bor).
+> Installer kimning qo'liga tushsa, u
 > kompyuterni tizimga ulay oladi. Faylni faqat texnik xodimlarga bering. Token sizib chiqsa, uni
 > `/etc/school-server/config.yaml` da almashtiring (`sudo systemctl restart school-server`) va installerni
 > qayta yasang. Allaqachon o'rnatilgan agentlarga bu ta'sir qilmaydi: ular enrollment token emas, har
@@ -90,8 +97,11 @@ Shunda `agent.exe`, `guardian.exe` va installerning o'zi ham imzolanadi.
 1. `SchoolAgentSetup-1.0.0.exe` ustida o'ng tugmani bosing → **Run as administrator**.
 2. Imzosiz installerda Windows SmartScreen "Windows protected your PC" deb ogohlantiradi. **More info → Run anyway**
    ni bosing. Sertifikat bilan imzolangan bo'lsa, bu oyna chiqmaydi.
-3. "Server sozlamalari" sahifasida manzil va token oldindan to'ldirilgan bo'ladi → **Next**.
-4. Konsol oynasi ochiladi: **Viloyat → Tuman → Maktab** raqamini tanlaysiz.
+3. "Maktabni tanlang" oynasida ro'yxatlardan **Viloyat → Tuman → Maktab** ni tanlang → **Keyingi**. Tumanlar
+   tanlangan viloyatga, maktablar tanlangan tumanga qarab serverdan yuklanadi. Internet bo'lmasa sababi
+   shu oynada yoziladi va **Qayta urinish** tugmasi chiqadi.
+4. "O'rnatishga tayyor" oynasida tanlovni tekshirib, **O'rnatish** ni bosing. Kompyuter shu paytda ro'yxatga
+   olinadi. Xato bo'lsa installer yopilmaydi: qayta bosish yoki **Orqaga** qaytish mumkin.
 5. O'rnatish tugagach, administrator PowerShell'da tekshiring:
 
    ```powershell
@@ -108,11 +118,22 @@ papkasini antivirusning markaziy konsolida istisnoga qo'shing.
 
 ### Ommaviy (jim) o'rnatish
 
-Maktab tanlovi so'ralmasligi uchun maktab ID'si beriladi:
+Bu rejimda oyna ochilmaydi, shuning uchun maktab ID'si majburiy:
 
 ```powershell
-SchoolAgentSetup-1.0.0.exe /VERYSILENT /SCHOOLID=1205
+SchoolAgentSetup-1.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /SCHOOLID=1205
 ```
+
+> `/SUPPRESSMSGBOXES` ni tashlab ketmang. Usiz xato bo'lganda installer xabar oynasini ochib, "OK" bosilishini
+> kutadi. GPO/SCCM sessiyasida bu oynani hech kim ko'rmaydi va o'rnatish osilib qoladi.
+
+| Chiqish kodi | Ma'nosi |
+|---|---|
+| `0` | O'rnatildi, xizmatlar ishlayapti |
+| `7` | Ro'yxatdan o'tmadi: maktab ID'si berilmagan yoki noto'g'ri, token noto'g'ri yoki server bilan aloqa yo'q. Kompyuterda hech narsa qolmaydi |
+| `20` | Fayllar ko'chirildi, lekin xizmatlar ishga tushmadi. Kompyuterni qayta yoqib, installerni yana ishga tushiring |
+
+Aniq sababi uchun `/LOG=C:\Windows\Temp\school-agent.log` qo'shing.
 
 Maktab ID'sini serverdan topish:
 
@@ -172,6 +193,24 @@ Foizni bosqichma-bosqich oshiring: avval 1%, keyin 10%, oxirida 100%.
 Har bosqichdan keyin shu sahifadagi **"Rollback'lar"** jadvalini kuzating. Yangi versiya 10 daqiqa
 ichida sog'lom ishlamasa yoki 3 marta qulasa, Guardian uni avtomatik ravishda eski versiyaga qaytaradi
 va kompyuter shu jadvalda paydo bo'ladi. Rollback'lar ko'paysa, relizni **pauza** qiling.
+
+### Guardian'ni yangilash (installer ustidan o'rnatiladi)
+
+Avtomatik yangilanish faqat `agent.exe` ni almashtiradi. `guardian.exe` o'zgargan bo'lsa, yangi
+installer allaqachon o'rnatilgan kompyuterlarda **ustidan** ishga tushiriladi (GPO/SCCM orqali jim):
+
+```powershell
+SchoolAgentSetup-1.2.4.exe /VERYSILENT /SUPPRESSMSGBOXES
+```
+
+Installer agent o'rnatilganini o'zi aniqlaydi (`C:\ProgramData\SchoolAgent\config.yaml` bor):
+
+* kompyuter qayta ro'yxatdan o'tkazilmaydi: device ID, maktab va tarix saqlanadi;
+  server manzili va token so'ralmaydi;
+* `agent prepare-upgrade` xizmatlarni va foydalanuvchi sessiyalaridagi Helper'larni to'xtatadi,
+  so'ng fayllar almashtiriladi va xizmatlar qayta ishga tushadi;
+* agent avtomatik ravishda installerdagidan yangiroq versiyaga o'tgan bo'lsa, o'sha versiya qoladi
+  (installer agentni eski versiyaga qaytarmaydi).
 
 ## 6. Linux va macOS
 

@@ -30,12 +30,13 @@ func Install(paths platform.Paths, agentVersion string) error {
 	if err := paths.EnsureDirs(); err != nil {
 		return err
 	}
-	link := filepath.Join(paths.InstallDir, "current")
-	_ = os.Remove(link)
-	if err := os.Symlink(filepath.Join(paths.VersionsDir(), agentVersion), link); err != nil {
+	current, err := writeInitialState(paths, agentVersion)
+	if err != nil {
 		return err
 	}
-	if err := writeInitialState(paths, agentVersion); err != nil {
+	link := filepath.Join(paths.InstallDir, "current")
+	_ = os.Remove(link)
+	if err := os.Symlink(filepath.Join(paths.VersionsDir(), current), link); err != nil {
 		return err
 	}
 	if err := ApplyProtection(paths); err != nil {
@@ -121,3 +122,6 @@ func Teardown(paths platform.Paths) error {
 	_ = os.Remove(filepath.Join(paths.InstallDir, "current"))
 	return errors.Join(errs...)
 }
+
+// PrepareUpgrade — Linux/macOS'da paket menejeri (preinst/postinst) xizmatlarni o'zi boshqaradi.
+func PrepareUpgrade(platform.Paths) error { return nil }

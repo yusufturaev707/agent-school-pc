@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"unsafe"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -45,6 +46,19 @@ func Listen(endpoint string) (net.Listener, error) {
 
 func Dial(ctx context.Context, endpoint string) (net.Conn, error) {
 	return winio.DialPipeContext(ctx, pipeName(endpoint))
+}
+
+var procGetNamedPipeClientSessionID = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetNamedPipeClientSessionId")
+
+// ClientSession — ulangan dastur qaysi Windows seansida ishlayapti (serverning Accept'idan keyin).
+func ClientSession(conn net.Conn) (uint32, bool) {
+	pipe, ok := conn.(interface{ Fd() uintptr })
+	if !ok {
+		return 0, false
+	}
+	var session uint32
+	r, _, _ := procGetNamedPipeClientSessionID.Call(pipe.Fd(), uintptr(unsafe.Pointer(&session)))
+	return session, r != 0
 }
 
 func currentUserSID() (string, error) {

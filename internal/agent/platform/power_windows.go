@@ -19,7 +19,8 @@ import (
 //   - GetTickCount64 nollanmaydi -> BootTime() eski (oxirgi TO'LIQ yoqilish) vaqtni beradi;
 //   - Go'ning monoton soati Windows'da uyquda ham yuradi -> "devor soati - monoton soat"
 //     usuli uyquni sezmaydi.
-// Shuning uchun power tracker'ga ikki yordamchi beriladi: SleptTotal va FastStartupSince.
+// Shuning uchun power tracker'ga yordamchilar beriladi: SleptTotal, FastStartupSince (yoqilgandan
+// keyin aniqlash) va ShutdownRequested (o'chish PAYTIDA aniqlash).
 
 var (
 	procQueryUnbiasedInterruptTime = windows.NewLazySystemDLL("kernel32.dll").NewProc("QueryUnbiasedInterruptTime")
@@ -79,19 +80,51 @@ func FastStartupSince(since time.Time) (fast, known bool, err error) {
 
 // bootTypeSince — `since`dan keyingi eng oxirgi Kernel-Boot/27 yozuvidagi BootType.
 func bootTypeSince(since time.Time) (bootType int, ok bool, err error) {
-	query := fmt.Sprintf(
+	text, ok, err := latestSystemEvent(fmt.Sprintf(
 		"*[System[Provider[@Name='Microsoft-Windows-Kernel-Boot'] and EventID=27 and TimeCreated[@SystemTime>='%s']]]",
-		since.UTC().Format("2006-01-02T15:04:05.000Z"))
+		eventTime(since)))
+	if err != nil || !ok {
+		return 0, false, err
+	}
+	return parseBootType(text)
+}
 
+// System jurnalidagi User32 yozuvlari: o'chirish yoki qayta yuklash so'raldi / so'rov bekor qilindi.
+const (
+	eventShutdownRequested = 1074
+	eventShutdownAborted   = 1075
+)
+
+// ShutdownRequested — [from, to] oralig'ida kompyuterni o'chirish so'ralganmi (Boshlash menyusi,
+// quvvat tugmasi, `shutdown` buyrug'i). Bekor qilingan bo'lsa — false.
+//
+// "Shut down" bosilganda Windows User32/1074 yozuvini tizim to'xtashidan OLDIN qoldiradi —
+// Fast Startup'da ham. Oddiy uyquda (qopqoq yopildi, "Sleep") bunday yozuv bo'lmaydi. Demak,
+// Suspend signali kelganda bu yozuv bor bo'lsa — kompyuter uxlamayapti, o'chyapti.
+func ShutdownRequested(from, to time.Time) (bool, error) {
+	text, ok, err := latestSystemEvent(fmt.Sprintf(
+		"*[System[Provider[@Name='User32'] and (EventID=%d or EventID=%d) and TimeCreated[@SystemTime>='%s' and @SystemTime<='%s']]]",
+		eventShutdownRequested, eventShutdownAborted, eventTime(from), eventTime(to)))
+	if err != nil || !ok {
+		return false, err
+	}
+	id, err := parseEventID(text)
+	return id == eventShutdownRequested, err
+}
+
+func eventTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// latestSystemEvent — System jurnalidan so'rovga mos eng yangi yozuv (XML). ok=false — yozuv yo'q.
+func latestSystemEvent(query string) (text string, ok bool, err error) {
 	channel, _ := windows.UTF16PtrFromString("System")
 	q, err := windows.UTF16PtrFromString(query)
 	if err != nil {
-		return 0, false, err
+		return "", false, err
 	}
 	results, _, callErr := procEvtQuery.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(q)),
 		evtQueryChannelPath|evtQueryReverseDirection)
 	if results == 0 {
-		return 0, false, fmt.Errorf("EvtQuery: %w", callErr)
+		return "", false, fmt.Errorf("EvtQuery: %w", callErr)
 	}
 	defer procEvtClose.Call(results)
 
@@ -102,17 +135,14 @@ func bootTypeSince(since time.Time) (bootType int, ok bool, err error) {
 		uintptr(unsafe.Pointer(&returned)))
 	if r == 0 {
 		if errors.Is(callErr, windows.ERROR_NO_MORE_ITEMS) {
-			return 0, false, nil
+			return "", false, nil
 		}
-		return 0, false, fmt.Errorf("EvtNext: %w", callErr)
+		return "", false, fmt.Errorf("EvtNext: %w", callErr)
 	}
 	defer procEvtClose.Call(event)
 
-	text, err := renderEventXML(event)
-	if err != nil {
-		return 0, false, err
-	}
-	return parseBootType(text)
+	text, err = renderEventXML(event)
+	return text, err == nil, err
 }
 
 // renderEventXML — hodisani XML matn ko'rinishida qaytaradi.
@@ -131,6 +161,17 @@ func renderEventXML(event uintptr) (string, error) {
 		return "", fmt.Errorf("EvtRender: %w", callErr)
 	}
 	return windows.UTF16ToString(buf), nil
+}
+
+// parseEventID — <System><EventID Qualifiers='32768'>1074</EventID>... dan raqamni oladi.
+func parseEventID(text string) (int, error) {
+	var doc struct {
+		ID int `xml:"System>EventID"`
+	}
+	if err := xml.Unmarshal([]byte(text), &doc); err != nil {
+		return 0, fmt.Errorf("hodisa XML'i: %w", err)
+	}
+	return doc.ID, nil
 }
 
 // parseBootType — <EventData><Data Name='BootType'>1</Data>... dan raqamni oladi.

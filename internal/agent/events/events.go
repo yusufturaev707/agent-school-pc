@@ -59,6 +59,13 @@ func (e *Emitter) Inventory(hw []protocol.HardwareComponent, sw *protocol.Softwa
 	e.append(buffer.Critical, now, inv)
 }
 
+// Peripherals — ulangan tashqi qurilmalar surati.
+func (e *Emitter) Peripherals(list *protocol.PeripheralList) {
+	now := time.Now().UTC()
+	inv := protocol.Inventory{EventID: protocol.NewULID(), TS: now, Peripherals: list, Caps: []string{protocol.CapPeripherals}}
+	e.append(buffer.Critical, now, inv)
+}
+
 // HWAlert — komponent o'zgardi yoki yo'qoldi (darhol ogohlantirish).
 func (e *Emitter) HWAlert(a protocol.HWAlert) {
 	a.EventID = protocol.NewULID()

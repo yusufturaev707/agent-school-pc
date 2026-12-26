@@ -18,6 +18,13 @@
 // o'zgarmaydi. Tashqaridan bu oddiy uyqu/uyg'onishga o'xshaydi. Shuning uchun uyg'onganda
 // hodisa nomi darhol yozilmaydi: FastStartupSince yordamchisi Windows jurnalidan "bu Fast
 // Startup edimi?" deb so'raydi va javobga qarab "shutdown + boot" yoki "sleep + wake" yoziladi.
+//
+// Server esa buni kompyuter yoqilguncha kutib o'tirmasligi kerak. Suspend signali kelganda
+// ShutdownRequested yordamchisi "hozirgina o'chirish so'ralganmi?" deb jurnalga qaraydi:
+//   - ha  -> "shutdown" hodisasi darhol yoziladi, OnSuspend(shutdown) chaqiriladi;
+//   - yo'q -> OnSuspend(sleep), hodisaning o'zi odatdagidek uyg'ongandan keyin yoziladi.
+//
+// OnSuspend serverga ulanishni shu sabab bilan yopadi, OnResume qayta ulaydi.
 package power
 
 import (
@@ -40,6 +47,14 @@ const (
 	// Uyg'ongandan keyin Windows yuklanish yozuvini shuncha vaqt kutamiz. Yozuv chiqmasa —
 	// demak oddiy uyqu edi (uyqudan uyg'onishda Windows bunday yozuv qoldirmaydi).
 	bootRecordWait = 2 * time.Minute
+
+	// "Shut down" bosilgandan Suspend signaligacha ko'pi bilan shuncha vaqt o'tadi (dasturlar yopilishi)
+	shutdownLookback = 2 * time.Minute
+	// Kompyuter muzlashiga atigi 2–4 soniya bor: jurnal shu vaqtda javob bermasa — uyqu deb hisoblaymiz
+	shutdownAskTimeout = 1500 * time.Millisecond
+	shutdownAskRetry   = 250 * time.Millisecond
+	// Suspend signalidan keyin shuncha vaqt o'tib ham kompyuter uxlamagan bo'lsa — uyqu bekor bo'lgan
+	suspendAbort = time.Minute
 )
 
 // Emitter — hodisani buferga yozuvchi (events.Emitter amalga oshiradi).
@@ -55,6 +70,8 @@ type state struct {
 	// SleepingSince — kompyuter shu paytdan beri uxlayapti (uyg'onish hali kelmagan).
 	// Uxlab turganda tok o'chsa, keyingi yoqilishda shu vaqt "sleep" deb yoziladi.
 	SleepingSince time.Time `json:"sleeping_since,omitempty"`
+	// ShutdownWritten — SleepingSince aslida o'chish (Fast Startup) va "shutdown" hodisasi yozilgan.
+	ShutdownWritten bool `json:"shutdown_written,omitempty"`
 }
 
 type Tracker struct {
@@ -71,6 +88,14 @@ type Tracker struct {
 	// yoqilganmi. known=false — hali noma'lum, keyinroq qayta so'raladi.
 	// nil bo'lsa — har bir uyg'onish oddiy "sleep + wake" deb yoziladi.
 	FastStartupSince func(since time.Time) (fast, known bool, err error)
+	// ShutdownRequested — ixtiyoriy (Windows): shu oraliqda kompyuterni o'chirish so'ralganmi.
+	// nil bo'lsa — har bir Suspend signali uyqu deb hisoblanadi.
+	ShutdownRequested func(from, to time.Time) (bool, error)
+
+	// OnSuspend — ixtiyoriy: kompyuter hozir uxlaydi yoki o'chadi (reason — protocol.CloseReason*).
+	// OnResume — uyg'ondi (yoki uyqu bekor bo'ldi). Ikkalasi ham tez qaytishi kerak.
+	OnSuspend func(reason string)
+	OnResume  func()
 
 	segStart time.Time // joriy "yoniq" bo'lak boshlanishi
 	sleeping bool
@@ -116,10 +141,16 @@ func (t *Tracker) Start() {
 		t.segStart = now
 	case newBoot:
 		switch {
+		case prev.ShutdownWritten:
+			// Fast Startup bilan o'chirilgan va bu haqda allaqachon yozilgan
 		case !prev.SleepingSince.IsZero():
 			// Kompyuter uxlab turganida o'chib qolgan (tok o'chdi, batareya tugadi):
-			// oxirgi ma'lum holat — uyqu
-			t.power(prev.SleepingSince, protocol.PowerSleep)
+			// oxirgi ma'lum holat — uyqu (yoki Fast Startup bilan o'chirish)
+			kind := protocol.PowerSleep
+			if t.shutdownRequested(prev.SleepingSince) {
+				kind = protocol.PowerShutdown
+			}
+			t.power(prev.SleepingSince, kind)
 		case !prev.CleanStop && !prev.LastAlive.IsZero():
 			// Oldingi sessiya to'g'ri yopilmagan (tok o'chdi, tugma bosib o'chirildi, crash)
 			t.power(prev.LastAlive, protocol.PowerUncleanShutdown)
@@ -157,9 +188,9 @@ func (t *Tracker) Run(ctx context.Context, sys <-chan svcrun.SystemEvent) {
 			case svcrun.Shutdown:
 				shutdown = true
 			case svcrun.Suspend:
-				t.suspend(t.now())
+				t.suspendSignal(t.now())
 			case svcrun.Resume:
-				t.checkSlept(t.now())
+				t.checkSlept(t.now(), true)
 			}
 
 		case <-ticker.C:
@@ -170,7 +201,7 @@ func (t *Tracker) Run(ctx context.Context, sys <-chan svcrun.SystemEvent) {
 
 // tick — har 10 soniyada: uyquni tekshirish, tugagan bo'laklarni yuborish, holatni saqlash.
 func (t *Tracker) tick(now time.Time) {
-	t.checkSlept(now)
+	t.checkSlept(now, false)
 	t.resolvePending(now, false)
 	t.cutBuckets(now)
 
@@ -183,7 +214,25 @@ func (t *Tracker) tick(now time.Time) {
 
 // checkSlept — oldingi tekshiruvdan beri kompyuter uxlaganmi? Uxlagan bo'lsa — uyqu va
 // uyg'onishni qayd qiladi. OS signali kelmagan bo'lsa ham shu yerda seziladi.
-func (t *Tracker) checkSlept(now time.Time) {
+// resumed=true — OS "uyg'ondi" signalini yubordi.
+func (t *Tracker) checkSlept(now time.Time, resumed bool) {
+	slept := t.sleptSinceLast(now)
+	switch {
+	case slept > sleepGap:
+		t.suspend(now.Round(0).Add(-slept)) // signal kelgan bo'lsa — hech narsa qilmaydi
+		t.wake(now)
+	case !t.sleeping:
+	case resumed:
+		t.wake(now) // qisqa uyqu
+	case now.Sub(t.sleptAt) > suspendAbort:
+		t.cancelSuspend(now)
+	}
+	// Aks holda: Suspend signali keldi, lekin kompyuter hali muzlamagan. Bu uyg'onish EMAS —
+	// muzlashgacha bir necha soniya o'tadi va shu orada navbatdagi tekshiruv ishlab qolishi mumkin.
+}
+
+// sleptSinceLast — oldingi chaqiruvdan beri uyquda o'tgan vaqt.
+func (t *Tracker) sleptSinceLast(now time.Time) time.Duration {
 	var slept time.Duration
 	if t.SleptTotal != nil {
 		total := t.SleptTotal()
@@ -194,11 +243,62 @@ func (t *Tracker) checkSlept(now time.Time) {
 		slept = now.Round(0).Sub(t.lastTick.Round(0)) - now.Sub(t.lastTick)
 	}
 	t.lastTick = now
+	return slept
+}
 
-	if slept > sleepGap {
-		t.suspend(now.Round(0).Add(-slept)) // signal kelgan bo'lsa — hech narsa qilmaydi
+// suspendSignal — OS "hozir uxlayman" dedi. Kompyuter bir necha soniyadan keyin muzlaydi, shu
+// orada serverga aytishga ulguramiz: bu haqiqiy uyqumi yoki "Shut down" (Fast Startup).
+func (t *Tracker) suspendSignal(now time.Time) {
+	if slept := t.sleptSinceLast(now); slept > sleepGap {
+		// Signal navbatda turganda kompyuter uxlab, uyg'onib ham bo'lgan — serverga aytish kech
+		t.suspend(now.Round(0).Add(-slept))
+		t.wake(now)
+		return
 	}
-	t.wake(now)
+	if t.sleeping {
+		return
+	}
+	t.suspend(now)
+	reason := protocol.CloseReasonSleep
+	if t.shutdownRequested(now) {
+		reason = protocol.CloseReasonShutdown
+		t.power(now, protocol.PowerShutdown)
+		t.st.ShutdownWritten = true
+		t.save()
+	}
+	if t.OnSuspend != nil {
+		t.OnSuspend(reason)
+	}
+}
+
+// shutdownRequested — `at` atrofida o'chirish so'ralganmi. Yozuv jurnalga biroz kechikib tushishi
+// mumkin, shuning uchun bir marta qayta so'raymiz; umumiy kutish shutdownAskTimeout'dan oshmaydi.
+func (t *Tracker) shutdownRequested(at time.Time) bool {
+	if t.ShutdownRequested == nil {
+		return false
+	}
+	ask := func() bool {
+		ok, err := t.ShutdownRequested(at.Add(-shutdownLookback), at.Add(shutdownAskTimeout))
+		if err != nil {
+			t.Log.Warn("Windows o'chirish yozuvini o'qib bo'lmadi", "err", err)
+		}
+		return ok
+	}
+	answer := make(chan bool, 1)
+	go func() {
+		ok := ask()
+		if !ok {
+			time.Sleep(shutdownAskRetry)
+			ok = ask()
+		}
+		answer <- ok
+	}()
+	select {
+	case ok := <-answer:
+		return ok
+	case <-time.After(shutdownAskTimeout):
+		return false
+	}
 }
 
 // suspend — uyqu boshlandi. Hodisa nomi ("sleep" yoki Fast Startup bo'lsa "shutdown")
@@ -220,11 +320,46 @@ func (t *Tracker) wake(now time.Time) {
 	if !t.sleeping {
 		return
 	}
-	t.sleeping = false
+	written := t.st.ShutdownWritten
+	t.clearSleep()
 	t.segStart = now
+	if written {
+		// "shutdown" o'chish paytida yozilgan edi — endi faqat yoqilganini yozamiz
+		t.power(now, protocol.PowerBoot)
+		t.st.LastAlive = now
+		t.save()
+	} else {
+		t.pending = &pendingWake{sleptAt: t.sleptAt, wokeAt: now, deadline: now.Add(bootRecordWait)}
+		t.resolvePending(now, false)
+	}
+	t.resumed()
+}
+
+// cancelSuspend — Suspend signali kelgan edi, lekin kompyuter uxlamadi (masalan, drayver rad etdi).
+func (t *Tracker) cancelSuspend(now time.Time) {
+	t.Log.Info("uyqu bekor bo'ldi — kompyuter ishlashda davom etmoqda")
+	written := t.st.ShutdownWritten
+	t.clearSleep()
+	t.segStart = t.sleptAt // yoniq bo'lak uzilmagan
+	if written {
+		t.segStart = now
+		t.power(now, protocol.PowerBoot) // "shutdown" yozib qo'yilgan edi — juftini yopamiz
+	}
+	t.st.LastAlive = now
+	t.save()
+	t.resumed()
+}
+
+func (t *Tracker) clearSleep() {
+	t.sleeping = false
 	t.st.SleepingSince = time.Time{}
-	t.pending = &pendingWake{sleptAt: t.sleptAt, wokeAt: now, deadline: now.Add(bootRecordWait)}
-	t.resolvePending(now, false)
+	t.st.ShutdownWritten = false
+}
+
+func (t *Tracker) resumed() {
+	if t.OnResume != nil {
+		t.OnResume()
+	}
 }
 
 // resolvePending — kutilayotgan uyg'onish Fast Startup'mi yoki oddiy uyqumi, aniqlaydi va
@@ -261,17 +396,23 @@ func (t *Tracker) resolvePending(now time.Time, force bool) {
 
 func (t *Tracker) stop(shutdown bool) {
 	now := t.now()
+	t.checkSlept(now, false) // uyg'onish signali hali o'qilmagan bo'lishi mumkin
 	t.resolvePending(now, true)
+
+	written := t.st.ShutdownWritten // "shutdown" hodisasi Suspend signalida yozilgan
 	if t.sleeping {
-		// Uxlab turgan holda to'xtatildi — uyqu hodisasini yo'qotmaymiz
-		t.power(t.sleptAt, protocol.PowerSleep)
-		t.st.SleepingSince = time.Time{}
-	} else {
-		t.closeSegment(now)
+		// Signal keldi, lekin kompyuter uxlashga ulgurmadi (masalan, gibernatsiya o'rniga
+		// to'liq o'chyapti) — shu paytgacha yoniq edi
+		t.clearSleep()
+		t.segStart = t.sleptAt
 	}
-	if shutdown {
+	switch {
+	case written:
+	case shutdown:
+		t.closeSegment(now)
 		t.power(now, protocol.PowerShutdown)
-	} else {
+	default:
+		t.closeSegment(now)
 		t.power(now, protocol.PowerAgentStop)
 	}
 	t.st.LastAlive = now

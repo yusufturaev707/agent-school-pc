@@ -1,7 +1,8 @@
 // Package enroll — o'rnatish paytida kompyuterni maktabga biriktirish (spec 4).
 //
 //  1. API'dan Viloyat -> Tuman -> Maktab ro'yxatlari olinadi (hardcode emas) va
-//     texnik xodim tanlaydi (yoki --school-id bilan ommaviy o'rnatish).
+//     texnik xodim tanlaydi: Windows installerida — oynadagi ro'yxatlardan (wizard.go),
+//     Linux/macOS'da — terminalda. Ommaviy o'rnatishda maktab --school-id bilan beriladi.
 //  2. Hardware inventari to'planadi va serverga yuboriladi.
 //  3. Server unikal device_id va device token qaytaradi.
 //  4. Hammasi diskka yoziladi: config.yaml (server va WSS manzili), keys/command.pub,
@@ -40,6 +41,8 @@ type Options struct {
 	Out       io.Writer
 }
 
+var errNotAdmin = errors.New("enroll administrator (root) huquqi bilan ishga tushirilishi kerak")
+
 type node struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
@@ -58,17 +61,32 @@ type client struct {
 	http  *http.Client
 }
 
+func newClient(serverURL, token string) *client {
+	return &client{base: serverURL, token: token, http: &http.Client{Timeout: 30 * time.Second}}
+}
+
+// statusError — server so'rovni rad etdi (HTTP kodi bilan).
+type statusError struct {
+	Method, Path string
+	Code         int
+	Body         string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, e.Path, e.Code, e.Body)
+}
+
 func Run(ctx context.Context, paths platform.Paths, opts Options) error {
 	// Lokal sinov rejimida (SCHOOLAGENT_HOME) hamma fayl dasturchining o'z papkasida — admin shart emas.
 	if !paths.Dev && !platform.IsAdmin() {
-		return errors.New("enroll administrator (root) huquqi bilan ishga tushirilishi kerak")
+		return errNotAdmin
 	}
 	serverURL := strings.TrimRight(opts.ServerURL, "/")
 	wsURL, err := config.WSURLFor(serverURL)
 	if err != nil {
 		return err
 	}
-	api := &client{base: serverURL, token: opts.Token, http: &http.Client{Timeout: 30 * time.Second}}
+	api := newClient(serverURL, opts.Token)
 	in := bufio.NewReader(opts.In)
 
 	schoolID := opts.SchoolID
@@ -102,24 +120,47 @@ func Run(ctx context.Context, paths platform.Paths, opts Options) error {
 	return nil
 }
 
+func (c *client) regions(ctx context.Context) ([]node, error) {
+	return c.list(ctx, "/api/agent/regions")
+}
+
+func (c *client) districts(ctx context.Context, region int) ([]node, error) {
+	return c.list(ctx, fmt.Sprintf("/api/agent/regions/%d/districts", region))
+}
+
+func (c *client) schools(ctx context.Context, district int) ([]node, error) {
+	return c.list(ctx, fmt.Sprintf("/api/agent/districts/%d/schools", district))
+}
+
+func (c *client) list(ctx context.Context, path string) ([]node, error) {
+	var out []node
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	sortNatural(out)
+	return out, nil
+}
+
 // chooseSchool — Viloyat -> Tuman -> Maktab interaktiv tanlovi.
 func chooseSchool(ctx context.Context, api *client, in *bufio.Reader, out io.Writer) (int, error) {
-	var regions, districts, schools []node
-	if err := api.do(ctx, http.MethodGet, "/api/agent/regions", nil, &regions); err != nil {
+	regions, err := api.regions(ctx)
+	if err != nil {
 		return 0, err
 	}
 	region, err := pick(in, out, "Viloyatni tanlang", regions)
 	if err != nil {
 		return 0, err
 	}
-	if err := api.do(ctx, http.MethodGet, fmt.Sprintf("/api/agent/regions/%d/districts", region.ID), nil, &districts); err != nil {
+	districts, err := api.districts(ctx, region.ID)
+	if err != nil {
 		return 0, err
 	}
 	district, err := pick(in, out, "Tumanni tanlang", districts)
 	if err != nil {
 		return 0, err
 	}
-	if err := api.do(ctx, http.MethodGet, fmt.Sprintf("/api/agent/districts/%d/schools", district.ID), nil, &schools); err != nil {
+	schools, err := api.schools(ctx, district.ID)
+	if err != nil {
 		return 0, err
 	}
 	school, err := pick(in, out, "Maktabni tanlang", schools)
@@ -212,7 +253,7 @@ func (c *client) do(ctx context.Context, method, path string, body, out any) err
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(data)))
+		return &statusError{Method: method, Path: path, Code: resp.StatusCode, Body: strings.TrimSpace(string(data))}
 	}
 	return json.Unmarshal(data, out)
 }

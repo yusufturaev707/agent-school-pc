@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/platform"
@@ -46,7 +47,38 @@ type Installer struct {
 	Log    *slog.Logger
 	Notify func(result, from, to, reason string) // natijani serverga (Collector orqali) yetkazish
 
-	mu sync.Mutex
+	mu          sync.Mutex
+	restartedAt atomic.Int64 // Collector'ni oxirgi marta o'zimiz qayta ishga tushirgan vaqt (UnixNano)
+
+	// Testlar uchun: nil bo'lsa haqiqiy xizmat (SCM / systemd / launchd) bilan ishlanadi.
+	activateFn func(platform.Paths, string) error
+	restartFn  func(service string) error
+}
+
+func (i *Installer) activate(version string) error {
+	if i.activateFn != nil {
+		return i.activateFn(i.Paths, version)
+	}
+	return activate(i.Paths, version)
+}
+
+// restartGrace — o'zimiz qilgan restart'dan keyin watchdog Collector'ning to'xtaganini
+// tamper deb hisoblamaydigan vaqt (to'xtash + ishga tushish shu vaqtga sig'adi).
+const restartGrace = time.Minute
+
+// RecentlyRestarted — Collector'ni update/rollback uchun yaqinda o'zimiz qayta ishga tushirdikmi.
+// Watchdog shu oraliqda to'xtagan Collector'ni "collector_stopped" deb yozmasligi kerak.
+func (i *Installer) RecentlyRestarted() bool {
+	return time.Since(time.Unix(0, i.restartedAt.Load())) < restartGrace
+}
+
+func (i *Installer) restartCollector() error {
+	i.restartedAt.Store(time.Now().UnixNano())
+	defer func() { i.restartedAt.Store(time.Now().UnixNano()) }()
+	if i.restartFn != nil {
+		return i.restartFn(platform.CollectorService)
+	}
+	return svcctl.Restart(platform.CollectorService)
 }
 
 func (i *Installer) LoadState() (State, error) {
@@ -120,7 +152,7 @@ func (i *Installer) Apply(version string) (err error) {
 	if err := os.Rename(incoming, final); err != nil {
 		return err
 	}
-	if err := activate(i.Paths, version); err != nil {
+	if err := i.activate(version); err != nil {
 		return fmt.Errorf("versiyani faollashtirish: %w", err)
 	}
 
@@ -131,7 +163,7 @@ func (i *Installer) Apply(version string) (err error) {
 		return err
 	}
 	i.Log.Info("update o'rnatildi, collector qayta ishga tushirilmoqda", "from", from, "to", version)
-	if err := svcctl.Restart(platform.CollectorService); err != nil {
+	if err := i.restartCollector(); err != nil {
 		i.Log.Error("collector'ni qayta ishga tushirib bo'lmadi", "err", err)
 	}
 
@@ -227,14 +259,14 @@ func (i *Installer) rollback(st State, reason string) {
 		i.Log.Error("rollback qilish uchun oldingi versiya yo'q")
 		return
 	}
-	if err := activate(i.Paths, st.Previous); err != nil {
+	if err := i.activate(st.Previous); err != nil {
 		i.Log.Error("rollback: faollashtirish xatosi", "err", err)
 		return
 	}
 	st.BadVersions = append(st.BadVersions, p.Version)
 	st.Current, st.Previous, st.Pending = st.Previous, "", nil
 	_ = i.saveState(st)
-	_ = svcctl.Restart(platform.CollectorService)
+	_ = i.restartCollector()
 	_ = os.RemoveAll(filepath.Join(i.Paths.VersionsDir(), p.Version))
 	i.Notify("rolled_back", p.Version, st.Current, reason)
 }

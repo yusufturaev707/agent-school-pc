@@ -10,6 +10,7 @@ import (
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/logging"
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/platform"
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/svcctl"
+	"github.com/yusufturaev707/agent-school-pc/internal/agent/svcrun"
 	"github.com/yusufturaev707/agent-school-pc/pkg/protocol"
 )
 
@@ -41,6 +42,10 @@ func (c *Collector) handleCommand(signed string) {
 	case protocol.CmdResendInventory:
 		select {
 		case c.inventoryNow <- struct{}{}:
+		default:
+		}
+		select {
+		case c.peripheralsNow <- struct{}{}:
 		default:
 		}
 	case protocol.CmdUpdate:
@@ -100,6 +105,9 @@ func (c *Collector) watchGuardian(ctx context.Context) {
 		}
 		resp, err := ipc.Call(ctx, ipc.GuardianEndpoint, ipc.Request{Cmd: ipc.CmdStatus}, 10*time.Second)
 		if err != nil {
+			if ctx.Err() != nil || svcrun.IsShuttingDown() {
+				return // kompyuter o'chyapti: ikkala xizmat ham to'xtayapti — bu buzilish emas
+			}
 			if !down {
 				c.Log.Error("guardian javob bermayapti", "err", err)
 				c.tamper("guardian_down", err.Error())

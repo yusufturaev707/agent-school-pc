@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -136,6 +137,9 @@ type fakeWindows struct {
 	fast  bool
 	known bool
 	asked []time.Time // FastStartupSince qaysi `since` bilan chaqirilgani
+
+	shutdownAt time.Time // "Shut down" bosilgan payt (User32/1074 yozuvi); nol — bosilmagan
+	notified   []string  // OnSuspend sabablari va "resume"
 }
 
 func newWindowsTracker(t *testing.T, em *fakeEmitter, now *time.Time, w *fakeWindows) *Tracker {
@@ -145,7 +149,19 @@ func newWindowsTracker(t *testing.T, em *fakeEmitter, now *time.Time, w *fakeWin
 		w.asked = append(w.asked, since)
 		return w.fast, w.known, nil
 	}
+	tr.ShutdownRequested = func(from, to time.Time) (bool, error) {
+		return !w.shutdownAt.IsZero() && !w.shutdownAt.Before(from) && !w.shutdownAt.After(to), nil
+	}
+	tr.OnSuspend = func(reason string) { w.notified = append(w.notified, reason) }
+	tr.OnResume = func() { w.notified = append(w.notified, "resume") }
 	return tr
+}
+
+func wantKinds(t *testing.T, em *fakeEmitter, want ...string) {
+	t.Helper()
+	if got := em.kinds(); !slices.Equal(got, want) {
+		t.Fatalf("hodisalar: kutilgan %v, keldi %v", want, got)
+	}
 }
 
 // "Shut down" (Fast Startup) bosildi, Suspend signali KELMADI — faqat soatlardan seziladi.
@@ -198,7 +214,7 @@ func TestFastStartupWithSignals(t *testing.T) {
 	tr.suspend(off)
 	on := time.Date(2026, 3, 2, 7, 30, 0, 0, time.UTC)
 	w.slept += on.Sub(off)
-	tr.checkSlept(on) // Resume signali
+	tr.checkSlept(on, true) // Resume signali
 	tr.tick(on.Add(10 * time.Second))
 
 	if k := em.kinds(); len(k) != 3 || k[1] != "shutdown" || k[2] != "boot" {
@@ -302,4 +318,181 @@ func (f *fakeEmitter) firstUptimeAfter(t time.Time) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// "Shut down" (Fast Startup): server va jurnal buni kompyuter YOQILISHINI KUTMASDAN bilishi kerak.
+// Signal bilan muzlash orasida navbatdagi 10 soniyalik tekshiruv ham ishlab qoladi.
+func TestFastStartupShutdownReportedImmediately(t *testing.T) {
+	em := &fakeEmitter{}
+	now := time.Date(2026, 3, 1, 15, 0, 0, 0, time.UTC)
+	w := &fakeWindows{known: false}
+	tr := newWindowsTracker(t, em, &now, w)
+	tr.Start()
+
+	off := now.Add(3 * time.Second)
+	w.shutdownAt = off.Add(-100 * time.Millisecond)
+	tr.suspendSignal(off)
+	wantKinds(t, em, "agent_start", "shutdown")
+	if got := em.powerTime("shutdown"); !got.Equal(off) {
+		t.Fatalf("shutdown vaqti %v bo'lishi kerak edi, keldi %v", off, got)
+	}
+	if !slices.Equal(w.notified, []string{protocol.CloseReasonShutdown}) {
+		t.Fatalf("server xabari: %v", w.notified)
+	}
+
+	now = off.Add(4 * time.Second)
+	tr.tick(now) // hali muzlamagan — bu uyg'onish emas
+	if !tr.sleeping || len(w.notified) != 1 {
+		t.Fatalf("muzlashgacha bo'lgan tekshiruv uyg'onish deb qabul qilindi: sleeping=%v, %v", tr.sleeping, w.notified)
+	}
+
+	on := time.Date(2026, 3, 2, 7, 30, 0, 0, time.UTC)
+	w.slept += on.Sub(off.Add(8 * time.Second))
+	now = on
+	tr.checkSlept(on, true)
+	for range 15 { // yozuv kech chiqsa ham ikkinchi marta yozilmaydi
+		now = now.Add(tickInterval)
+		tr.tick(now)
+	}
+	wantKinds(t, em, "agent_start", "shutdown", "boot")
+	if got := em.powerTime("boot"); !got.Equal(on) {
+		t.Fatalf("boot vaqti %v bo'lishi kerak edi, keldi %v", on, got)
+	}
+	if !slices.Equal(w.notified, []string{protocol.CloseReasonShutdown, "resume"}) {
+		t.Fatalf("server xabarlari: %v", w.notified)
+	}
+	for _, e := range em.events { // tun bo'yi "yoniq" bo'lak yozilmasin
+		if e.typ == "uptime" {
+			if d := e.data.(protocol.UptimePayload); d.End.After(off) && d.Start.Before(on) {
+				t.Fatalf("o'chiq vaqt uchun uptime yozildi: %v", d)
+			}
+		}
+	}
+}
+
+// Oddiy uyqu (qopqoq yopildi): serverga "sleep" deyiladi, muzlashgacha bo'lgan tekshiruv
+// soxta "uyg'ondi" yozmaydi.
+func TestSleepSignalWithTickBeforeFreeze(t *testing.T) {
+	em := &fakeEmitter{}
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	w := &fakeWindows{known: false}
+	tr := newWindowsTracker(t, em, &now, w)
+	tr.Start()
+
+	off := now.Add(3 * time.Second)
+	w.shutdownAt = off.Add(-time.Hour) // bir soat oldingi (bajarilmagan) o'chirish — aloqasi yo'q
+	tr.suspendSignal(off)
+	now = off.Add(4 * time.Second)
+	tr.tick(now)
+
+	on := off.Add(40 * time.Minute)
+	w.slept += on.Sub(now.Add(time.Second))
+	now = on
+	tr.checkSlept(on, true)
+	for range 13 {
+		now = now.Add(tickInterval)
+		tr.tick(now)
+	}
+	wantKinds(t, em, "agent_start", "sleep", "wake")
+	if s, k := em.powerTime("sleep"), em.powerTime("wake"); !s.Equal(off) || !k.Equal(on) {
+		t.Fatalf("uyqu %v – %v bo'lishi kerak edi, keldi %v – %v", off, on, s, k)
+	}
+	if !slices.Equal(w.notified, []string{protocol.CloseReasonSleep, "resume"}) {
+		t.Fatalf("server xabarlari: %v", w.notified)
+	}
+}
+
+// Suspend signali keldi, lekin kompyuter uxlamadi: aloqa tiklanadi, "yoniq" vaqt uzilmaydi.
+func TestSuspendThatNeverHappens(t *testing.T) {
+	em := &fakeEmitter{}
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	w := &fakeWindows{}
+	tr := newWindowsTracker(t, em, &now, w)
+	tr.Start()
+	now = now.Add(2 * time.Second)
+	tr.suspendSignal(now)
+	for range 31 {
+		now = now.Add(tickInterval)
+		tr.tick(now)
+	}
+	wantKinds(t, em, "agent_start")
+	if !slices.Equal(w.notified, []string{protocol.CloseReasonSleep, "resume"}) {
+		t.Fatalf("server xabarlari: %v", w.notified)
+	}
+	var total time.Duration
+	for _, e := range em.events {
+		if e.typ == "uptime" {
+			d := e.data.(protocol.UptimePayload)
+			total += d.End.Sub(d.Start)
+		}
+	}
+	if total != 5*time.Minute { // 12:00:00 – 12:05:00, uzilishsiz
+		t.Fatalf("yoniq vaqt %v, kutilgan 5m", total)
+	}
+}
+
+// Signal navbatda turganda kompyuter uxlab uyg'ongan: serverga kechikkan "uxlayapman" aytilmaydi.
+func TestSuspendSignalHandledAfterWake(t *testing.T) {
+	em := &fakeEmitter{}
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	w := &fakeWindows{fast: true, known: true}
+	tr := newWindowsTracker(t, em, &now, w)
+	tr.Start()
+	off := now.Add(5 * time.Second)
+	w.slept += time.Hour
+	now = off.Add(time.Hour)
+	tr.suspendSignal(now)
+	tr.checkSlept(now.Add(time.Millisecond), true)
+	wantKinds(t, em, "agent_start", "shutdown", "boot")
+	if got := em.powerTime("shutdown"); !got.Equal(off) {
+		t.Fatalf("shutdown vaqti %v bo'lishi kerak edi, keldi %v", off, got)
+	}
+	if slices.Contains(w.notified, protocol.CloseReasonSleep) || slices.Contains(w.notified, protocol.CloseReasonShutdown) {
+		t.Fatalf("kechikkan xabar yuborildi: %v", w.notified)
+	}
+}
+
+// Fast Startup bilan o'chirilgan, keyingi yoqilish esa to'liq (tok uzilgan, gibernatsiya fayli
+// yaroqsiz): "shutdown" ikki marta yozilmaydi va soxta "sleep" chiqmaydi.
+func TestFastStartupThenColdBoot(t *testing.T) {
+	for _, reported := range []bool{true, false} {
+		em := &fakeEmitter{}
+		now := time.Date(2026, 3, 1, 18, 0, 0, 0, time.UTC)
+		w := &fakeWindows{}
+		tr := newWindowsTracker(t, em, &now, w)
+		tr.Start()
+		off := now.Add(time.Minute)
+		if reported {
+			w.shutdownAt = off
+		}
+		tr.suspendSignal(off)
+		w.shutdownAt = off // reported=false: yozuv jurnalga kech tushdi, o'chish paytida ko'rinmadi
+
+		now = now.Add(14 * time.Hour)
+		tr2 := newWindowsTracker(t, em, &now, w)
+		tr2.BootTime = func() (time.Time, error) { return now.Add(-time.Minute), nil }
+		tr2.StatePath = tr.StatePath
+		tr2.Start()
+		wantKinds(t, em, "agent_start", "shutdown", "boot")
+		if got := em.powerTime("shutdown"); !got.Equal(off) {
+			t.Fatalf("reported=%v: shutdown vaqti %v bo'lishi kerak edi, keldi %v", reported, off, got)
+		}
+	}
+}
+
+// Gibernatsiya o'rniga Windows xizmatni to'liq to'xtatdi: bitta "shutdown", takrorsiz.
+func TestStopAfterSuspendSignal(t *testing.T) {
+	em := &fakeEmitter{}
+	now := time.Date(2026, 3, 1, 18, 0, 0, 0, time.UTC)
+	w := &fakeWindows{shutdownAt: now}
+	tr := newWindowsTracker(t, em, &now, w)
+	tr.Start()
+	now = now.Add(time.Second)
+	tr.suspendSignal(now)
+	now = now.Add(5 * time.Second)
+	tr.stop(true)
+	wantKinds(t, em, "agent_start", "shutdown")
+	if st := tr.load(); !st.CleanStop || st.ShutdownWritten || !st.SleepingSince.IsZero() {
+		t.Fatalf("diskdagi holat: %+v", st)
+	}
 }

@@ -54,10 +54,21 @@ type TamperPayload struct {
 	Detail string `json:"detail"`
 }
 
+// AgentStatusPayload — agent ishga tushganda va tarmoq manzili o'zgarganda yuboriladi.
+// Bo'sh maydon — "aniqlanmadi" (server avvalgi qiymatni saqlab qoladi). Public IP agentdan
+// kelmaydi: uni server ulanish manzilidan o'zi aniqlaydi.
 type AgentStatusPayload struct {
 	AgentVersion string `json:"agent_version"`
 	OSVersion    string `json:"os_version"`
 	Hostname     string `json:"hostname"`
+	// MachineUUID — SMBIOS tizim UUID'i (Windows: Win32_ComputerSystemProduct.UUID,
+	// macOS: IOPlatformUUID). Linux'da root bo'lmasa — /etc/machine-id (UUID ko'rinishida).
+	MachineUUID string `json:"machine_uuid,omitempty"`
+	// LocalIP va MAC — serverga chiqadigan (faol) tarmoq kartasi: ichki IP va uning MAC manzili.
+	LocalIP string `json:"local_ip,omitempty"`
+	MAC     string `json:"mac,omitempty"`
+	// NetIface — o'sha tarmoq kartasining nomi (masalan "Ethernet", "Wi-Fi", "eth0").
+	NetIface string `json:"net_iface,omitempty"`
 }
 
 type AgentLogPayload struct {
@@ -164,7 +175,22 @@ type SoftwareItem struct {
 	Version     string `json:"version"`
 	Publisher   string `json:"publisher"`
 	InstalledOn string `json:"installed_on"`
+	// Quyidagilar ixtiyoriy (agent 1.2+): eski agentlarda bo'sh.
+	SizeBytes uint64 `json:"size_bytes,omitempty"` // EstimatedSize (registr, KB) * 1024
+	Location  string `json:"location,omitempty"`   // InstallLocation
+	Scope     string `json:"scope,omitempty"`      // SoftwareMachine | SoftwareUser
+	// IconKey — ikonka kaliti (IconKeyFor): server shu kalit bo'yicha ikonkani topadi.
+	IconKey string `json:"icon_key,omitempty"`
+	// IconSrc — ikonka manbasi (registrdagi DisplayIcon: "C:\...\app.exe,0"). Faqat agent ichida
+	// ishlatiladi (Guardian -> Collector); serverga yuborishdan oldin tozalanadi (yo'llarda foydalanuvchi nomi bor).
+	IconSrc string `json:"icon_src,omitempty"`
 }
+
+// SoftwareItem.Scope qiymatlari.
+const (
+	SoftwareMachine = "machine" // HKLM: hamma foydalanuvchilar uchun
+	SoftwareUser    = "user"    // HKEY_USERS: faqat bitta foydalanuvchi profiliga (admin huquqisiz) o'rnatilgan
+)
 
 // SoftwareList — dasturlar ro'yxati va uning xeshi (o'zgarmagan bo'lsa server qayta yozmaydi).
 type SoftwareList struct {

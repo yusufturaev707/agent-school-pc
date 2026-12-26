@@ -46,8 +46,11 @@ func Normalize(list []Software) []Software {
 // Hash — ro'yxat o'zgarganini bilish uchun. Faqat xesh o'zgarsa serverga snapshot yuboriladi.
 func Hash(list []Software) string {
 	h := sha256.New()
+	// "v2": agent 1.2 dan boshlab hajm, joy va ikonka ham yuboriladi — yangilangan agent
+	// ro'yxatni bir marta qayta yuborsin (aks holda xesh o'zgarmagani uchun server eski holatda qoladi).
+	h.Write([]byte("v2\n"))
 	for _, s := range list {
-		h.Write([]byte(s.Name + "|" + s.Version + "\n"))
+		h.Write([]byte(s.Name + "|" + s.Version + "|" + s.IconKey + "\n"))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

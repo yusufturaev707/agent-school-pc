@@ -42,6 +42,7 @@ const (
 
 	// Agent yopadi (standart 1000 kodi bilan, sabab matnida):
 	CloseReasonShutdown  = "shutdown"   // kompyuter o'chyapti -> server "offline" deb yozadi
+	CloseReasonSleep     = "sleep"      // kompyuter uyquga ketyapti -> server "offline" (sababi: uyqu)
 	CloseReasonAgentStop = "agent_stop" // faqat agent to'xtadi -> "no_connection"
 )
 
@@ -101,6 +102,8 @@ type Inventory struct {
 	TS       time.Time           `json:"ts"`
 	Hardware []HardwareComponent `json:"hardware,omitempty"`
 	Software *SoftwareList       `json:"software,omitempty"`
+	// Peripherals — ulangan tashqi qurilmalar (agent 1.2+). Eski server bu maydonni e'tiborsiz qoldiradi.
+	Peripherals *PeripheralList `json:"peripherals,omitempty"`
 	// Caps — agent nimalarni tekshira oladi (HardwareCaps). Masalan "camera" bo'lmasa, ro'yxatda
 	// kamera yo'qligi "kamera yo'q" degani emas — agent eski, kamerani umuman tekshirmaydi.
 	Caps []string `json:"caps,omitempty"`

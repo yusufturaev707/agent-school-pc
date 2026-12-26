@@ -21,9 +21,18 @@ type Session struct {
 
 // Message — Helper -> Collector xabari (bitta JSON qator).
 type Message struct {
-	Type     string    `json:"type"` // hello | usage | bye
+	Type     string    `json:"type"` // hello | usage | icon | bye
 	PID      int       `json:"pid,omitempty"`
 	Sessions []Session `json:"sessions,omitempty"`
+	Icon     *Icon     `json:"icon,omitempty"`
+}
+
+// Icon — Helper foydalanuvchi huquqida ajratgan dastur ikonkasi. Foydalanuvchi profilidagi dasturlar
+// (Telegram, o'yinlar) fayliga Collector xizmati kira olmaydi — ikonkani faqat Helper o'qiy oladi.
+type Icon struct {
+	Key    string `json:"key"` // protocol.ExeIconKey: "exe:telegram.exe"
+	SHA256 string `json:"sha256"`
+	PNG    []byte `json:"png"`
 }
 
 const (

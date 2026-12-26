@@ -59,18 +59,32 @@ agent                                   server
 | `auth` | `device_id`, `token`, `version` | Ulanishdagi birinchi xabar. Token URL'da **uzatilmaydi** |
 | `heartbeat` | `ts` | Har `heartbeat_interval_sec` (30–60) soniyada. Server faqat Redis'ga yozadi |
 | `event` | `event_id`, `kind`, `ts`, `payload` | Vaqt bo'yicha hodisa (3-bo'lim) |
-| `inventory` | `event_id`, `ts`, `hardware?`, `software?` | To'liq ro'yxat. Ikki qismdan biri yoki ikkalasi bo'ladi |
+| `inventory` | `event_id`, `ts`, `hardware?`, `software?`, `peripherals?` | To'liq ro'yxat. Qismlardan biri yoki bir nechtasi bo'ladi |
 | `hw_alert` | `event_id`, `ts`, `change`, `kind`, `old?`, `new?` | `change`: `replaced` \| `removed` \| `added` |
 
 ```jsonc
 {"type":"auth","device_id":"8c1e…","token":"…","version":"1.4.2"}
 {"type":"heartbeat","ts":"2026-12-19T08:00:00Z"}
 {"type":"event","event_id":"01JF…","kind":"power","ts":"2026-12-19T07:58:12Z","payload":{"kind":"boot"}}
-{"type":"inventory","event_id":"01JF…","ts":"…","software":{"hash":"…","items":[{"name":"7-Zip","version":"24.08","publisher":"Igor Pavlov","installed_on":"2025-03-01"}]}}
+{"type":"inventory","event_id":"01JF…","ts":"…","software":{"hash":"…","items":[{"name":"7-Zip","version":"24.08","publisher":"Igor Pavlov","installed_on":"2025-03-01","size_bytes":5939200,"location":"C:\\Program Files\\7-Zip\\","scope":"machine","icon_key":"exe:7zfm.exe"}]}}
+{"type":"inventory","event_id":"01JF…","ts":"…","caps":["peripherals"],"peripherals":{"hash":"…","items":[{"id":"{6d2a…}","kind":"mouse","name":"Mouse 2.4G Receiver","vendor":"VGN","bus":"usb","usb_id":"3554:F58A"}]}}
 {"type":"hw_alert","event_id":"01JF…","ts":"…","change":"replaced","kind":"ram","old":{…},"new":{…}}
 ```
 
 `event_id` agentda yaratiladigan **ULID** (vaqt bo'yicha tartiblanadigan 26 belgili ID).
+
+**Dastur maydonlari (agent 1.2+, ixtiyoriy):** `size_bytes` — registrdagi `EstimatedSize`; `location` —
+`InstallLocation`; `scope` — `machine` (HKLM, barcha foydalanuvchilar) yoki `user` (bitta profil);
+`icon_key` — ikonka kaliti (7-bo'lim). Eski agent bu maydonlarni yubormaydi — server bo'sh saqlaydi.
+
+**Tashqi qurilmalar (`peripherals`, agent 1.2+).** Agent har daqiqada ulangan qurilmalarni yig'adi va
+ro'yxat `hash`'i o'zgarganda (yoki `resend_inventory` buyrug'ida) yuboradi. `kind`: `keyboard`, `mouse`,
+`storage`, `phone`, `camera`, `monitor`, `printer`, `audio`, `gamepad`, `scanner`, `reader`, `biometric`,
+`network`, `other`; `bus`: `usb`, `bluetooth`, `internal`, `network`, `display`, `other`. Qurilma kaliti —
+`kind:id` (`id` — Windows ContainerId, USB VID:PID+seriya yoki monitor EDID seriyasi). Server oldingi
+ro'yxat bilan solishtirib `connected` / `disconnected` hodisalarini yozadi (birinchi ro'yxatda hodisa
+yozilmaydi); `ts` oxirgi saqlangandan eski bo'lsa ro'yxat e'tiborsiz qoldiriladi. Xato bilan yig'ilgan
+(bo'sh) ro'yxat yuborilmaydi — aks holda barcha qurilmalar "uzildi" bo'lib ko'rinardi.
 
 ### Server → agent
 
@@ -84,7 +98,8 @@ agent                                   server
 
 | Kod | Kim yopadi | Ma'nosi | Agent nima qiladi |
 |---|---|---|---|
-| 1000 + sabab `shutdown` | agent | kompyuter o'chyapti | — (server: **offline**) |
+| 1000 + sabab `shutdown` | agent | kompyuter o'chyapti (Windows Fast Startup ham) | yoqilguncha ulanmaydi (server: **offline**) |
+| 1000 + sabab `sleep` | agent | kompyuter uyquga ketyapti | uyg'onguncha ulanmaydi (server: **offline**, sababi `sleep`) |
 | 1000 + sabab `agent_stop` | agent | faqat agent to'xtadi | — (server: **no_connection**) |
 | 1001 | server | server qayta ishga tushyapti | odatdagi backoff bilan qayta ulanadi |
 | 4401 | server | token noto'g'ri yoki kompyuter tizimdan o'chirilgan | 60 soniyada bir urinadi |
@@ -95,13 +110,13 @@ agent                                   server
 
 | kind | payload |
 |---|---|
-| `power` | `{"kind": "boot" \| "shutdown" \| "sleep" \| "wake" \| "agent_start" \| "agent_stop" \| "unclean_shutdown"}`. Hodisa vaqti `ts` maydonida. Windows Fast Startup bilan "o'chirib-yoqish" ham `shutdown` + `boot` bo'lib keladi. Bu juftlik yoqilgandan keyin (≤ 2 daqiqa) yuboriladi, `ts` esa haqiqiy o'chirilgan vaqtni ko'rsatadi. `sleep` + `wake` ham shu tarzda kechikib keladi |
+| `power` | `{"kind": "boot" \| "shutdown" \| "sleep" \| "wake" \| "agent_start" \| "agent_stop" \| "unclean_shutdown"}`. Hodisa vaqti `ts` maydonida. Windows Fast Startup bilan "o'chirib-yoqish" ham `shutdown` + `boot` bo'lib keladi. `shutdown` o'chish paytida darhol yuboriladi: Suspend signali kelganda agent System jurnalida oxirgi 2 daqiqadagi `User32/1074` ("o'chirish so'raldi") yozuvini qidiradi. Topilmasa, juftlik yoqilgandan keyin (≤ 2 daqiqa) Kernel-Boot/27 bo'yicha aniqlanadi, `ts` esa haqiqiy o'chirilgan vaqtni ko'rsatadi. `sleep` + `wake` har doim uyg'ongandan keyin keladi |
 | `uptime` | `{"start": "...", "end": "..."}`. Ko'pi bilan 5 daqiqalik bo'laklar. Server ulardan "yoniq" vaqtni yig'adi |
 | `app_usage` | `{"app": "chrome.exe", "path": "C:\\...\\chrome.exe", "start": "...", "end": "...", "seconds": 120}`. Har sessiya alohida hodisa |
-| `tamper` | `{"what": "helper_killed" \| "guardian_down" \| "collector_stopped" \| "binary_missing" \| "config_restored" \| "bad_command_signature", "detail": "..."}` |
+| `tamper` | `{"what": "helper_killed" \| "guardian_down" \| "collector_stopped" \| "binary_missing" \| "config_restored" \| "bad_command_signature", "detail": "..."}`. `helper_killed` faqat foydalanuvchi seansi davom etayotganda Helper yo'qolsa yuboriladi; o'chirish, qayta yuklash va hisobdan chiqishda (Windows hamma dasturni to'xtatadi) yuborilmaydi |
 | `agent_log` | `{"level": "ERROR", "msg": "...", "attrs": {...}}` |
 | `update_status` | `{"result": "installed" \| "rolled_back" \| "failed", "from_version": "...", "to_version": "...", "reason": "..."}`. Rollback'da `from_version` muammoli versiya, `to_version` esa qaytarilgan versiya bo'ladi |
-| `agent_status` | `{"agent_version": "...", "os_version": "...", "hostname": "..."}`. Har ishga tushishda yuboriladi |
+| `agent_status` | `{"agent_version": "...", "os_version": "...", "hostname": "...", "machine_uuid": "4C4C4544-...", "local_ip": "192.168.1.23", "mac": "AA:BB:CC:DD:EE:FF", "net_iface": "Ethernet"}`. Har ishga tushishda va tarmoq manzili o'zgarganda (har 5 daqiqada tekshiriladi) yuboriladi. `machine_uuid` — SMBIOS tizim UUID'i (Linux'da root bo'lmasa `/etc/machine-id`); `local_ip`/`mac`/`net_iface` — serverga chiqadigan faol tarmoq kartasi. Bo'sh maydon — aniqlanmadi (server avvalgisini saqlaydi). Public IP agentdan kelmaydi: server uni ulanish manzilidan oladi (nginx ortida — `X-Real-IP`, faqat loopback'dan kelganda) |
 
 Server noto'g'ri hodisani (masalan, `ts` 400 kundan eski yoki uptime bo'lagi 5 daqiqadan uzun) DB'ga
 yozmaydi, lekin baribir `ack` qiladi: aks holda agent uni abadiy qayta yuborgan bo'lardi.
@@ -128,8 +143,12 @@ yozmaydi, lekin baribir `ack` qiladi: aks holda agent uni abadiy qayta yuborgan 
 | Holat | Qachon |
 |---|---|
 | `online` | ulanish ochiq, `device:{id}:alive` kaliti Redis'da bor (TTL 90 s, har heartbeat'da yangilanadi) |
-| `offline` | kompyuter to'g'ri o'chirildi (agent `shutdown` sababi bilan yopdi) |
-| `no_connection` | kompyuter yoniq bo'lishi mumkin, lekin aloqa yo'q: ulanish kutilmaganda uzildi, agent to'xtatildi yoki 90 soniya heartbeat kelmadi |
+| `offline` | kompyuter o'chirildi yoki uyquga ketdi (agent `shutdown` yoki `sleep` sababi bilan yopdi). Farqi `status_events.reason` da; kartochkada `status_reason` |
+| `no_connection` | kompyuter yoniqmi yoki o'chiqmi — **noma'lum**: ulanish kutilmaganda uzildi (internet, tok), agent to'xtatildi yoki 90 soniya heartbeat kelmadi |
+
+Agent uyqu yoki o'chish haqida 2–4 soniya ichida xabar berishi kerak. Tarmoq bundan oldin uzilsa, holat
+`no_connection` bo'ladi, aniq hodisa esa kompyuter yoqilgach keladi. Xronologiyada (`/timeline`) kompyuter
+qaytguncha bo'lgan vaqt `off` emas, `unknown`.
 
 Ulanish uzilishi bilan holat **darhol** yangilanadi. Uzilish sezilmagan holatlar uchun (masalan, tarmoq
 kabeli sug'urib olinganda) server har 15 soniyada muddati o'tgan kalitlarni tekshiradi.
@@ -183,7 +202,25 @@ Yangilanish bo'lmasa `204`, bo'lsa quyidagi javob keladi:
 * Ishga tushishda 30 daqiqagacha tasodifiy kechikish beriladi, keyin tekshiruv har 6 soatda bo'ladi.
   `update` buyrug'i tekshiruvni darhol boshlaydi. Yuklash tezligi 512 KB/s bilan cheklangan.
 
-## 7. Admin panel WebSocket'i (`wss://<domen>/ws/dashboard`)
+## 7. Dastur ikonkalari (HTTPS, qurilma tokeni bilan)
+
+Agent o'rnatilgan dasturlarning (registrdagi `DisplayIcon`) va foydalanuvchi ishlatgan dasturlarning
+(helper, faol oyna jarayoni) ikonkasini 48×48 PNG qilib ajratadi va serverga yuboradi.
+
+* **Kalit:** `exe:<fayl nomi kichik harfda>` (`exe:chrome.exe`) yoki `sw:<dastur nomi kichik harfda>`.
+  O'rnatuvchi keshidagi (`Package Cache`, `Windows\Installer`) va `unins*.exe` fayllar `sw:` kalit oladi.
+* `POST /api/agent/icons/check` — `{"items":[{"key":"exe:chrome.exe","sha256":"…"}]}` → `{"missing":["<sha>"]}`.
+  Server kalit→sha bog'lanishini saqlaydi; bitta kompyuterda 5+ kalitga tegishli sha umumiy
+  (o'rnatuvchi) ikonka deb belgilanadi va ko'rsatilmaydi.
+* `POST /api/agent/icons` — `{"icons":[{"sha256":"…","png":"<base64>"}]}`; bir so'rovda ≤40 ta va ≤1 MB,
+  bitta PNG ≤64 KB. Server sha va PNG imzosini tekshiradi.
+* Agent yuborganlarini `icons.json`'da eslab qoladi: o'zgarmaganini qayta yubormaydi, to'liq tekshiruv
+  sutkada bir marta.
+* Panel: `POST /api/devices/{id}/app-icons` (shu kompyuter, bo'lmasa boshqa kompyuterlardagisi) va
+  `POST /api/app-icons/map` → `{"icons":{"<kalit>":"<sha>"}}`; rasm — `GET /api/app-icons/{sha}`
+  (ochiq, `immutable` kesh, `nosniff`).
+
+## 8. Admin panel WebSocket'i (`wss://<domen>/ws/dashboard`)
 
 Birinchi xabar: `{"type":"auth","token":"<JWT>"}` (10 soniya ichida). Javob: `{"type":"auth_ok"}`.
 Keyin server foydalanuvchi ko'rish huquqiga ega bo'lgan kompyuterlar bo'yicha xabar yuboradi:

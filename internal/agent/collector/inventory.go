@@ -94,11 +94,21 @@ func (c *Collector) checkSoftware(ctx context.Context, force bool) {
 		var user []inventory.Software
 		if resp, err := ipc.Call(ctx, ipc.GuardianEndpoint, ipc.Request{Cmd: ipc.CmdUserSoftware}, time.Minute); err == nil {
 			_ = json.Unmarshal(resp.Data, &user)
-			list = append(list, user...)
+			list = append(list, userSoftwareDefaults(user)...)
 		}
 	}
 	list = inventory.Normalize(list)
 	hash := inventory.Hash(list)
+
+	// Ikonka manbalari faqat agent ichida qoladi: yo'llarda foydalanuvchi nomi bor (C:\Users\Ali\...)
+	src := map[string]string{}
+	for i := range list {
+		if list[i].IconKey != "" && list[i].IconSrc != "" {
+			src[list[i].IconKey] = list[i].IconSrc
+		}
+		list[i].IconSrc = ""
+	}
+	c.setIconSources(src)
 
 	hashPath := filepath.Join(c.Paths.StateDir, "software_hash")
 	old, _ := os.ReadFile(hashPath)
@@ -107,6 +117,21 @@ func (c *Collector) checkSoftware(ctx context.Context, force bool) {
 	}
 	c.emit.Inventory(nil, &protocol.SoftwareList{Hash: hash, Items: list})
 	_ = os.WriteFile(hashPath, []byte(hash), 0o640)
+}
+
+// userSoftwareDefaults — Guardian o'rnatuvchi bilangina yangilanadi (avtomatik yangilanmaydi):
+// eski Guardian HKEY_USERS'dan faqat nom, versiya va sanani beradi. Ular baribir foydalanuvchi
+// profilidagi dasturlar, ikonka kaliti esa nomdan tuziladi (panel brend belgisini topadi).
+func userSoftwareDefaults(list []inventory.Software) []inventory.Software {
+	for i := range list {
+		if list[i].Scope == "" {
+			list[i].Scope = protocol.SoftwareUser
+		}
+		if list[i].IconKey == "" {
+			list[i].IconKey = protocol.IconKeyFor(list[i].Name, list[i].IconSrc)
+		}
+	}
+	return list
 }
 
 func readJSON[T any](path string) (T, bool) {

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/yusufturaev707/agent-school-pc/pkg/protocol"
 )
 
 const uninstallPath = `Software\Microsoft\Windows\CurrentVersion\Uninstall`
@@ -13,7 +15,7 @@ const uninstallPath = `Software\Microsoft\Windows\CurrentVersion\Uninstall`
 func collectSoftware(_ context.Context) ([]Software, error) {
 	var list []Software
 	for _, path := range []string{uninstallPath, `Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall`} {
-		list = append(list, readUninstallKey(registry.LOCAL_MACHINE, path)...)
+		list = append(list, readUninstallKey(registry.LOCAL_MACHINE, path, protocol.SoftwareMachine)...)
 	}
 	return list, nil
 }
@@ -31,12 +33,12 @@ func collectUserSoftware(_ context.Context) ([]Software, error) {
 		if !strings.HasPrefix(sid, "S-1-5-21-") || strings.HasSuffix(sid, "_Classes") {
 			continue
 		}
-		list = append(list, readUninstallKey(registry.USERS, sid+`\`+uninstallPath)...)
+		list = append(list, readUninstallKey(registry.USERS, sid+`\`+uninstallPath, protocol.SoftwareUser)...)
 	}
 	return list, nil
 }
 
-func readUninstallKey(root registry.Key, path string) []Software {
+func readUninstallKey(root registry.Key, path, scope string) []Software {
 	k, err := registry.OpenKey(root, path, registry.ENUMERATE_SUB_KEYS|registry.QUERY_VALUE)
 	if err != nil {
 		return nil
@@ -57,7 +59,14 @@ func readUninstallKey(root registry.Key, path string) []Software {
 			version, _, _ := sub.GetStringValue("DisplayVersion")
 			publisher, _, _ := sub.GetStringValue("Publisher")
 			installed, _, _ := sub.GetStringValue("InstallDate")
-			list = append(list, Software{Name: display, Version: version, Publisher: publisher, InstalledOn: installed})
+			icon, _, _ := sub.GetStringValue("DisplayIcon")
+			location, _, _ := sub.GetStringValue("InstallLocation")
+			sizeKB, _, _ := sub.GetIntegerValue("EstimatedSize") // KB (DWORD)
+			list = append(list, Software{
+				Name: display, Version: version, Publisher: publisher, InstalledOn: installed,
+				SizeBytes: sizeKB * 1024, Location: strings.TrimRight(strings.TrimSpace(location), `\`), Scope: scope,
+				IconKey: protocol.IconKeyFor(display, icon), IconSrc: strings.TrimSpace(icon),
+			})
 		}
 		sub.Close()
 	}

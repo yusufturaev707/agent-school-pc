@@ -107,7 +107,8 @@ if ($Manifest) {
 if ($Installer) {
     if ($Targets -notcontains 'windows/amd64') { throw "-Installer uchun windows/amd64 build kerak" }
     if (-not $ApiUrl) { throw "-Installer uchun -ApiUrl kerak (masalan https://monitoring.example.uz)" }
-    if (-not $EnrollToken) { Write-Warning "EnrollToken berilmadi: installer tokenni har kompyuterda qo'lda so'raydi." }
+    # Installer oynasida manzil ham, token ham so'ralmaydi (ko'rsatilmaydi) - ikkalasi shu yerda yoziladi
+    if (-not $EnrollToken) { throw "-Installer uchun -EnrollToken kerak (serverdagi config.yaml: enroll_token)" }
     $iscc = Find-ISCC
 }
 if ($CertPfx -and -not (Test-Path $CertPfx)) { throw "$CertPfx topilmadi" }

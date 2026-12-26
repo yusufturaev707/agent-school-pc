@@ -32,6 +32,7 @@ import (
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/secret"
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/svcrun"
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/update"
+	"github.com/yusufturaev707/agent-school-pc/internal/agent/usage"
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/version"
 	"github.com/yusufturaev707/agent-school-pc/internal/agent/wsclient"
 	"github.com/yusufturaev707/agent-school-pc/pkg/protocol"
@@ -57,9 +58,13 @@ type Collector struct {
 	cmdKey  ed25519.PublicKey
 	checker *update.Checker
 
-	inventoryNow chan struct{} // "resend_inventory" buyrug'i
-	seenNonces   map[string]time.Time
-	tamperAt     map[string]time.Time
+	inventoryNow   chan struct{}         // "resend_inventory" buyrug'i
+	peripheralsNow chan struct{}         // "resend_inventory": tashqi qurilmalar ham qayta yuboriladi
+	iconsNow       chan struct{}         // dasturlar ro'yxati yangilandi — ikonkalarni tekshirish
+	iconSrc        map[string]string     // ikonka kaliti -> DisplayIcon (mu bilan)
+	helperIcons    map[string]usage.Icon // Helper ajratgan ikonkalar (mu bilan)
+	seenNonces     map[string]time.Time
+	tamperAt       map[string]time.Time
 }
 
 func (c *Collector) config() config.Config {
@@ -77,6 +82,8 @@ func (c *Collector) Run(ctx context.Context, sys <-chan svcrun.SystemEvent) erro
 	c.cfg = cfg
 	c.LogLevel.Set(logging.ParseLevel(cfg.LogLevel))
 	c.inventoryNow = make(chan struct{}, 1)
+	c.peripheralsNow = make(chan struct{}, 1)
+	c.iconsNow = make(chan struct{}, 1)
 	c.seenNonces = map[string]time.Time{}
 	c.tamperAt = map[string]time.Time{}
 	c.secrets = secret.New(c.Paths.SecretsDir)
@@ -95,16 +102,14 @@ func (c *Collector) Run(ctx context.Context, sys <-chan svcrun.SystemEvent) erro
 		c.Log.Warn("config buzilgan edi — .bak dan tiklandi")
 		c.tamper("config_restored", "config.yaml yaroqsiz edi, oxirgi ishlagan nusxa tiklandi")
 	}
-	hostname, _ := os.Hostname()
-	c.emit.Emit(protocol.KindAgentStatus, protocol.AgentStatusPayload{
-		AgentVersion: version.Version, OSVersion: platform.OSVersion(), Hostname: hostname,
-	})
+	lastStatus := c.emitStatus(protocol.AgentStatusPayload{})
 
 	tracker := &power.Tracker{
 		Emit: c.emit, StatePath: filepath.Join(c.Paths.StateDir, "power.json"),
 		BootTime: platform.BootTime, Log: c.Log,
-		// Windows Fast Startup uchun (Linux/macOS'da ikkalasi ham nil)
+		// Windows Fast Startup uchun (Linux/macOS'da hammasi nil)
 		SleptTotal: platform.SleptTotal, FastStartupSince: platform.FastStartupSince,
+		ShutdownRequested: platform.ShutdownRequested,
 	}
 	tracker.Start()
 
@@ -113,6 +118,9 @@ func (c *Collector) Run(ctx context.Context, sys <-chan svcrun.SystemEvent) erro
 	if err != nil {
 		// Token o'qilmasa ham agent ishlashda davom etadi: hodisalar buferga yig'iladi
 		c.Log.Error("WebSocket sozlab bo'lmadi — faqat lokal buferga yozamiz", "err", err)
+	} else {
+		// Uyqu yoki Fast Startup bilan o'chishda server sababini darhol bilsin
+		tracker.OnSuspend, tracker.OnResume = ws.Suspend, ws.Resume
 	}
 	c.checker = c.newChecker()
 
@@ -123,8 +131,11 @@ func (c *Collector) Run(ctx context.Context, sys <-chan svcrun.SystemEvent) erro
 	}
 	g.Go(func() error { return c.serveHelpers(ctx) })
 	g.Go(func() error { c.inventoryLoop(ctx); return nil })
+	g.Go(func() error { c.peripheralsLoop(ctx); return nil })
+	g.Go(func() error { c.iconsLoop(ctx); return nil })
 	g.Go(func() error { c.watchGuardian(ctx); return nil })
 	g.Go(func() error { c.pruneLoop(ctx); return nil })
+	g.Go(func() error { c.statusLoop(ctx, lastStatus); return nil })
 	g.Go(func() error { c.forwardLogs(ctx); return nil })
 	if c.checker != nil {
 		g.Go(func() error { c.checker.Run(ctx); return nil })
@@ -190,7 +201,10 @@ func (c *Collector) newChecker() *update.Checker {
 }
 
 // tamper — shubhali holat haqida serverga xabar (bir xil turini 10 daqiqada bir marta).
-func (c *Collector) tamper(what, detail string) {
+func (c *Collector) tamper(what, detail string) { c.tamperSince(what, detail, time.Now()) }
+
+// tamperSince — hodisa hozir emas, `ts` da sodir bo'lgan (tekshirib, keyin xabar berilganda).
+func (c *Collector) tamperSince(what, detail string, ts time.Time) {
 	c.mu.Lock()
 	if time.Since(c.tamperAt[what]) < 10*time.Minute {
 		c.mu.Unlock()
@@ -198,7 +212,7 @@ func (c *Collector) tamper(what, detail string) {
 	}
 	c.tamperAt[what] = time.Now()
 	c.mu.Unlock()
-	c.emit.Emit(protocol.KindTamper, protocol.TamperPayload{What: what, Detail: detail})
+	c.emit.EmitAt(protocol.KindTamper, ts, protocol.TamperPayload{What: what, Detail: detail})
 }
 
 func (c *Collector) pruneLoop(ctx context.Context) {
@@ -214,6 +228,46 @@ func (c *Collector) pruneLoop(ctx context.Context) {
 			} else if n > 0 {
 				c.Log.Warn("bufer to'lgan — eski hodisalar o'chirildi", "count", n)
 			}
+		}
+	}
+}
+
+// statusInterval — tarmoq manzili (DHCP, Wi-Fi almashishi) o'zgarganini tekshirish oralig'i.
+const statusInterval = 5 * time.Minute
+
+// currentStatus — agent_status uchun joriy qiymatlar: versiya, OS, hostname, tizim UUID'i
+// va serverga chiqadigan tarmoq kartasi (ichki IP, MAC).
+func (c *Collector) currentStatus() protocol.AgentStatusPayload {
+	hostname, _ := os.Hostname()
+	n := platform.ActiveNet(c.config().ServerURL)
+	return protocol.AgentStatusPayload{
+		AgentVersion: version.Version, OSVersion: platform.OSVersion(), Hostname: hostname,
+		MachineUUID: platform.MachineUUID(), LocalIP: n.LocalIP, MAC: n.MAC, NetIface: n.Iface,
+	}
+}
+
+// emitStatus — joriy holat oxirgi yuborilgandan farq qilsa, agent_status yuboradi.
+// Bo'sh prev — birinchi marta (har doim yuboriladi). Qaytaradi: endi "oxirgi yuborilgan".
+func (c *Collector) emitStatus(prev protocol.AgentStatusPayload) protocol.AgentStatusPayload {
+	cur := c.currentStatus()
+	if prev.AgentVersion != "" && cur == prev {
+		return prev
+	}
+	c.emit.Emit(protocol.KindAgentStatus, cur)
+	return cur
+}
+
+// statusLoop — kompyuter boshqa tarmoqqa ulansa yoki DHCP yangi IP bersa, server ham bilsin.
+// Kompyuter yoqilgan paytda tarmoq hali bo'lmasligi mumkin — keyingi tekshiruvda to'ldiriladi.
+func (c *Collector) statusLoop(ctx context.Context, last protocol.AgentStatusPayload) {
+	t := time.NewTicker(statusInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			last = c.emitStatus(last)
 		}
 	}
 }
